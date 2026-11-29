@@ -46,10 +46,12 @@ export const READING_THEMES = {
   },
 };
 
+export const READER_SERIF_STACK = "'Noto Serif', 'Times New Roman', serif";
+
 export const FONT_OPTIONS = [
   { id: 'be-vietnam', label: 'Be Vietnam Pro', css: "'Be Vietnam Pro', sans-serif" },
-  { id: 'serif', label: 'Serif', css: "'Noto Serif', Georgia, serif" },
-  { id: 'literata', label: 'Literata', css: "'Literata', 'Noto Serif', Georgia, serif" },
+  { id: 'serif', label: 'Serif', css: READER_SERIF_STACK },
+  { id: 'literata', label: 'Literata', css: `'Literata', ${READER_SERIF_STACK}` },
   { id: 'patrick-hand', label: 'Patrick Hand', css: "'Patrick Hand', 'Comic Sans MS', cursive, sans-serif" },
   { id: 'sans', label: 'Sans', css: "'Noto Sans', system-ui, sans-serif" },
   { id: 'mono', label: 'Mono', css: "'Courier New', monospace" },

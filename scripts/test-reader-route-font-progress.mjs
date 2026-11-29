@@ -23,8 +23,10 @@ const server = devMode ? await (await import('vite')).createServer({
   server: { host: '127.0.0.1', port: 4199, strictPort: true, hmr: false },
 }) : null;
 await server?.listen();
+const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browser = await chromium.launch({
-  channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome', headless: true,
+  channel: executablePath ? undefined : (process.env.PLAYWRIGHT_CHANNEL || 'chrome'),
+  executablePath, headless: true,
   ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar'],
 });
 
@@ -213,6 +215,73 @@ function closeDevice(device) {
   return device.context.close();
 }
 
+async function verifyVietnameseShaping(page) {
+  const accents = ['ề', 'ố', 'ầ', 'ế', 'ấ', 'ợ', 'ẵ'];
+  const words = ['Huyền', 'tối', 'trầm', 'biết', 'lần', 'nhất', ...accents];
+  const spans = await page.locator('#para-0').evaluate((paragraph, words) => {
+    const container = document.createElement('span');
+    container.id = 'vietnamese-font-probe';
+    container.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none;white-space:nowrap';
+    paragraph.append(container);
+    const spans = [];
+    for (const [index, word] of words.entries()) {
+      for (const form of ['NFC', 'NFD']) {
+        const span = document.createElement('span');
+        span.id = `vietnamese-${index}-${form}`;
+        span.style.display = 'inline-block';
+        span.style.textIndent = '0';
+        span.textContent = word.normalize(form);
+        container.append(span);
+        spans.push(span.id);
+      }
+    }
+    // Force layout so the combining-mark fallback can start loading.
+    container.getBoundingClientRect();
+    return spans;
+  }, words);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await ready(page);
+    await cdp.send('DOM.enable');
+    await cdp.send('CSS.enable');
+    const { root } = await cdp.send('DOM.getDocument');
+    const widths = await page.evaluate(ids => ids.map(id => {
+      const span = document.getElementById(id);
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      return { width: range.getBoundingClientRect().width, text: range.toString() };
+    }), spans);
+    const stack = await page.locator('#para-0').evaluate(para => getComputedStyle(para).fontFamily);
+    const used = new Set();
+    for (const [index, word] of words.entries()) {
+      const [nfc, nfd] = widths.slice(index * 2, index * 2 + 2);
+      const isAccent = index >= words.length - accents.length;
+      assert.equal(nfc.text, word.normalize('NFC'));
+      assert.equal(nfd.text, word.normalize('NFD'), 'DOM Range must preserve stored Unicode form');
+      // The boundary between a subset and its full face can change kerning.
+      const tolerance = isAccent ? 0.2 : 0.75;
+      assert.ok(Math.abs(nfc.width - nfd.width) <= tolerance,
+        `${stack}: unexpected NFC/NFD advance for ${word} (${nfc.width}px / ${nfd.width}px)`);
+      // For a single accented vowel, a spacing accent must not become a second glyph.
+      if (!isAccent) continue;
+      for (const selector of spans.slice(index * 2, index * 2 + 2)) {
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#' + selector });
+        const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        assert.equal(fonts.reduce((count, font) => count + font.glyphCount, 0), 1,
+          `${stack}: ${selector} must not render a spacing accent (${JSON.stringify(fonts)})`);
+        const [font] = fonts;
+        const expected = stack.startsWith('Literata') ? 'Literata' : stack.startsWith('"Patrick Hand"') ? 'Patrick Hand' : null;
+        if (expected) assert.equal(font.familyName, expected, `${stack} must shape the complete grapheme`);
+        used.add(font.familyName);
+      }
+    }
+    console.log('Vietnamese NFC/NFD', stack, [...used].join(', '));
+  } finally {
+    await cdp.detach();
+    await page.locator('#vietnamese-font-probe').evaluate(probe => probe.remove());
+  }
+}
+
 try {
   if (!devMode) {
     const dev = await device(1280);
@@ -257,6 +326,7 @@ try {
       await choose(page, label);
       const rendered = await page.locator('#para-0').evaluate(para => getComputedStyle(para).fontFamily);
       assert.ok(rendered.includes(family), `${label} must apply the selected font stack`);
+      await verifyVietnameseShaping(page);
     }
     await ready(page);
     await verifyNoProgress(page, 'Selecting each production font must preserve progress');

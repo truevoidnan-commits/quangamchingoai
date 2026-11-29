@@ -10,8 +10,7 @@ import {
   canWriteProgress,
   shouldWaitForInitialPull,
 } from '../lib/readerProgressGuard.js';
-import { useReadingSettings } from '../hooks/useReadingSettings';
-import { READING_THEMES, FONT_OPTIONS } from '../hooks/useReadingSettings';
+import { useReadingSettings, READING_THEMES, FONT_OPTIONS, READER_SERIF_STACK } from '../hooks/useReadingSettings';
 import { useCultivation } from '../hooks/useCultivation';
 import { getCultivationKey } from '../lib/cultivation';
 import { lazyWithRetry, prefetchLazyRoutes } from '../lib/lazyWithRetry';
@@ -971,7 +970,7 @@ export default function ReaderPage() {
   };
 
   const theme = READING_THEMES[settings.theme] || READING_THEMES.dark;
-  const fontCss = FONT_OPTIONS.find(f => f.id === settings.fontFamily)?.css || "'Noto Serif', serif";
+  const fontCss = FONT_OPTIONS.find(f => f.id === settings.fontFamily)?.css || READER_SERIF_STACK;
 
   // Split content into paragraphs
   const paragraphs = chapter?.content
