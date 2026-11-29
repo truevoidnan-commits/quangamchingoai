@@ -43,3 +43,12 @@ You are free to:
 Under the following terms:
 - Attribution: You must give appropriate credit, provide a link to the license, and indicate if changes were made. You may do so in any reasonable manner, but not in any way that suggests the licensor endorses you or your use.
 ```
+
+## 3. Font chữ của Reader
+
+Literata và Patrick Hand được phân phối theo SIL Open Font License 1.1. Bản build GitHub Pages đưa nguyên văn thông báo bản quyền và giấy phép vào các đường dẫn sau, tính từ gốc của trang.
+
+| Font | Giấy phép trong mã nguồn | Đường dẫn trong bản build |
+| --- | --- | --- |
+| Literata | [OFL.txt](src/assets/fonts/literata/OFL.txt) | `fonts/literata/OFL.txt` |
+| Patrick Hand | [OFL.txt](src/assets/fonts/patrick-hand/OFL.txt) | `fonts/patrick-hand/OFL.txt` |
