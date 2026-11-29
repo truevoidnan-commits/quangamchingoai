@@ -1,3 +1,4 @@
+import { getSyncAccountVersion } from '../sync/syncAccount.js';
 /**
  * src/lib/backup/backupEngine.js
  * Engine Sao lưu & Khôi phục (Backup & Restore) độc lập với Cloud Sync
@@ -238,6 +239,7 @@ export async function estimateBackupSize(options = {}) {
  * Tạo dữ liệu file sao lưu hoàn chỉnh và tính SHA-256 checksum
  */
 export async function createBackupData(options = {}, onProgress = null) {
+  const accountVersion = getSyncAccountVersion();
   const {
     includeContent = true,
     selectedNovelIds = null,
@@ -303,6 +305,7 @@ export async function createBackupData(options = {}, onProgress = null) {
 
       // Nhường luồng cho UI vẽ mượt mà
       await new Promise(r => setTimeout(r, 0));
+      if (accountVersion !== getSyncAccountVersion()) throw new Error('Tài khoản đã thay đổi trong lúc xử lý bản sao lưu.');
     }
   }
 
@@ -344,9 +347,9 @@ export async function createBackupData(options = {}, onProgress = null) {
   // Ràng buộc bảo mật: Sandbox KHÔNG BAO GIỜ được xuất tu vi!
   if (parts.cultivation && currentProfile === 'real') {
     try {
-      const rawState = localStorage.getItem('tcl_cultivation_state_v3');
+      const rawState = localStorage.getItem(getCultivationKey('state', 'real'));
       const state = rawState ? JSON.parse(rawState) : null;
-      const rawPending = localStorage.getItem('cultivation_pending_seconds');
+      const rawPending = localStorage.getItem(getCultivationKey('pending_seconds', 'real'));
       const pendingSeconds = rawPending ? parseInt(rawPending, 10) : 0;
       backupParts.cultivation = {
         state,
@@ -660,6 +663,7 @@ export function analyzeBackupForPreview(backupObj) {
  * Thực hiện khôi phục dữ liệu từ file sao lưu đã kiểm tra
  */
 export async function performRestore(options = {}, onProgress = null) {
+  const accountVersion = getSyncAccountVersion();
   const {
     backupObj,
     mode = 'merge', // 'merge' | 'replace'
@@ -689,7 +693,7 @@ export async function performRestore(options = {}, onProgress = null) {
   try {
     if (typeof localStorage !== 'undefined') {
       const currentCultivation = getCultivationState();
-      const currentPending = localStorage.getItem('cultivation_pending_seconds') || '0';
+      const currentPending = localStorage.getItem(getCultivationKey('pending_seconds', 'real')) || '0';
       const localLibrary = getLibrary({ includeHidden: true });
       const snapshot = {
         cultivation: currentCultivation,
@@ -877,6 +881,7 @@ export async function performRestore(options = {}, onProgress = null) {
       }
 
       await new Promise(r => setTimeout(r, 0));
+      if (accountVersion !== getSyncAccountVersion()) throw new Error('Tài khoản đã thay đổi trong lúc xử lý bản sao lưu.');
     }
   }
 
@@ -937,6 +942,7 @@ export async function performRestore(options = {}, onProgress = null) {
       report.errors.push('Bị từ chối: không thể khôi phục tu vi vào hồ sơ Sandbox.');
     } else {
       try {
+        if (accountVersion !== getSyncAccountVersion()) throw new Error('Tài khoản đã thay đổi trong lúc khôi phục.');
         const localState = getCultivationState();
         const fileState = backupObj.parts.cultivation.state;
         const localRev = typeof localState._rev === 'number' ? localState._rev : 0;
@@ -954,7 +960,7 @@ export async function performRestore(options = {}, onProgress = null) {
 
         const filePending = backupObj.parts.cultivation.pendingSeconds;
         if (typeof filePending === 'number' && typeof localStorage !== 'undefined') {
-          localStorage.setItem('cultivation_pending_seconds', String(filePending));
+          localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(filePending));
         }
 
         report.cultivationRestored = true;

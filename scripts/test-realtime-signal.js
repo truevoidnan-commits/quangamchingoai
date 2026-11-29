@@ -1,3 +1,4 @@
+import { registerTestAccount } from './occ-test-account.mjs';
 /**
  * scripts/test-realtime-signal.js
  * Bộ kiểm thử toàn diện cho tính năng Tín hiệu Realtime (Realtime Signal Doorbell)
@@ -100,7 +101,8 @@ class MockRealtimeChannel {
     this.subCallback = callback;
     this.status = 'SUBSCRIBED';
     if (callback) {
-      setTimeout(() => callback('SUBSCRIBED', null), 0);
+      const status = this.options.failSubscription ? 'CHANNEL_ERROR' : 'SUBSCRIBED';
+      setTimeout(() => callback(status, null), 0);
     }
     return this;
   }
@@ -255,6 +257,7 @@ async function runRealtimeSignalTests() {
     _setTestDeviceId('dev_sender_123');
 
     const client = new MockRealtimeSupabaseClient('user_signal_1');
+    registerTestAccount(client, 'user_signal_1');
     await startRealtime(client, 'user_signal_1');
     await sleep(50);
 
@@ -313,6 +316,7 @@ async function runRealtimeSignalTests() {
     _setTestDeviceId('dev_secure_device');
 
     const client = new MockRealtimeSupabaseClient('user_secure_test');
+    registerTestAccount(client, 'user_secure_test');
     await startRealtime(client, 'user_secure_test');
     await sleep(50);
 
@@ -357,6 +361,7 @@ async function runRealtimeSignalTests() {
     _setTestDeviceId('my_own_device_id');
 
     const client = new MockRealtimeSupabaseClient('user_inbound_test');
+    registerTestAccount(client, 'user_inbound_test');
     await startRealtime(client, 'user_inbound_test');
     await sleep(50);
 
@@ -424,6 +429,7 @@ async function runRealtimeSignalTests() {
     _setTestDeviceId('device_rate_limit_test');
 
     const client = new MockRealtimeSupabaseClient('user_rate_limit');
+    registerTestAccount(client, 'user_rate_limit');
     await startRealtime(client, 'user_rate_limit');
     await sleep(50);
     const ch = client.channels.get('sync:user_rate_limit');
@@ -468,6 +474,7 @@ async function runRealtimeSignalTests() {
     _setTestDeviceId('dev_lock_contention');
 
     const client = new MockRealtimeSupabaseClient('user_lock_test');
+    registerTestAccount(client, 'user_lock_test');
     await startRealtime(client, 'user_lock_test');
     await sleep(50);
     const ch = client.channels.get('sync:user_lock_test');
@@ -510,6 +517,7 @@ async function runRealtimeSignalTests() {
     clearSyncLogs();
 
     const client = new MockRealtimeSupabaseClient('user_env_test');
+    registerTestAccount(client, 'user_env_test');
 
     // 1. Localhost -> canEnableRealtime = false
     setHostOverrideForTesting('localhost');
@@ -579,6 +587,7 @@ async function runRealtimeSignalTests() {
     global.document.visibilityState = 'visible';
 
     const client = new MockRealtimeSupabaseClient('user_visibility_test');
+    registerTestAccount(client, 'user_visibility_test');
     await startRealtime(client, 'user_visibility_test');
     await sleep(50);
     assert.strictEqual(getRealtimeStatus(), 'active');
@@ -615,6 +624,7 @@ async function runRealtimeSignalTests() {
     setRealtimeEnabled(true);
 
     const client = new MockRealtimeSupabaseClient('user_failure_test');
+    registerTestAccount(client, 'user_failure_test');
     await startRealtime(client, 'user_failure_test');
     await sleep(50);
     const ch = client.channels.get('sync:user_failure_test');
@@ -630,14 +640,16 @@ async function runRealtimeSignalTests() {
     ch.subCallback('CHANNEL_ERROR', new Error('Simulated socket error 1'));
     assert.strictEqual(getRealtimeStatus(), 'connecting');
 
-    ch.subCallback('CHANNEL_ERROR', new Error('Simulated socket error 2'));
+    ch.subCallback('SUBSCRIBED', null);
     assert.strictEqual(getRealtimeStatus(), 'connecting');
 
-    ch.subCallback('TIMED_OUT', new Error('Simulated timeout 3'));
-    assert.strictEqual(getRealtimeStatus(), 'connecting');
-
-    // Lần lỗi thứ 4 (> 3 lần): phải chuyển sang trạng thái 'paused' (tạm dừng 10 phút)
-    ch.subCallback('CHANNEL_ERROR', new Error('Simulated socket error 4'));
+    // Thử kết nối lại ngay bằng kênh mới, mỗi lần đăng ký đều thất bại.
+    const makeChannel = client.channel.bind(client);
+    client.channel = (topic, options) => makeChannel(topic, { ...options, failSubscription: true });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await startRealtime(client, 'user_failure_test');
+      await sleep(10);
+    }
     assert.strictEqual(
       getRealtimeStatus(),
       'paused',
@@ -662,6 +674,7 @@ async function runRealtimeSignalTests() {
     setRealtimeEnabled(true);
 
     const client = new MockRealtimeSupabaseClient('user_ab_pair');
+    registerTestAccount(client, 'user_ab_pair');
 
     // Máy B lắng nghe
     _setTestDeviceId('device_B');

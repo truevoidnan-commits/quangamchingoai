@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerTestAccount } from './occ-test-account.mjs';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -431,6 +432,7 @@ describe('Nhiệm vụ 3B.2: Kiểm thử toàn diện cơ chế OCC trên môi 
     global.localStorage.setItem('sync_auto_enabled', 'true');
     mockEngine = new MockSupabaseOCCEngine();
     mockEngine.currentUserId = 'user_test_occ';
+    registerTestAccount(mockEngine, 'user_test_occ');
   });
 
   afterEach(() => {

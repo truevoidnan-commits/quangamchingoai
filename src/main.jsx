@@ -1,9 +1,11 @@
-import { StrictMode } from 'react'
+import { StrictMode, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import './styles/globals.css'
 import './styles/animations.css'
 import App from './App.jsx'
+import { supabase } from './lib/supabaseClient.js';
+import { getActiveSyncScope, getSyncAccountVersion, getSyncLibraryState, subscribeSyncAccount } from './lib/sync/syncAccount.js';
 
 // Clean up and unregister any legacy Service Worker to guarantee 0 white screens
 if ('serviceWorker' in navigator) {
@@ -26,6 +28,20 @@ if ('serviceWorker' in navigator) {
 const rootElement = document.getElementById('root');
 let reactRoot = null;
 
+function AccountApp() {
+  const version = useSyncExternalStore(subscribeSyncAccount, getSyncAccountVersion);
+  if (getActiveSyncScope() && getSyncLibraryState() === 'other_account') {
+    return (
+      <main style={{ maxWidth: 560, margin: '4rem auto', padding: '1.5rem' }}>
+        <h1>Thư viện thuộc tài khoản khác</h1>
+        <p>Hãy dùng hồ sơ trình duyệt riêng cho tài khoản này, hoặc đăng xuất rồi quay lại tài khoản đã liên kết thư viện.</p>
+        <button type="button" onClick={() => supabase.auth.signOut()}>Đăng xuất</button>
+      </main>
+    );
+  }
+  return <App key={version} />;
+}
+
 function renderApp() {
   if (!rootElement) return;
   if (!reactRoot) {
@@ -34,7 +50,7 @@ function renderApp() {
   reactRoot.render(
     <StrictMode>
       <HashRouter>
-        <App />
+        <AccountApp />
       </HashRouter>
     </StrictMode>
   );

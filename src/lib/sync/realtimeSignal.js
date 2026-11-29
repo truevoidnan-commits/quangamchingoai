@@ -193,6 +193,7 @@ export async function startRealtime(client, userId) {
       if (client.auth && typeof client.auth.getSession === 'function') {
         try {
           const { data: { session } } = await client.auth.getSession();
+          if (currentSeq !== _startSeq || (session?.user?.id && session.user.id !== userId)) return;
           if (session?.access_token && client.realtime && typeof client.realtime.setAuth === 'function') {
             await client.realtime.setAuth(session.access_token);
           }
@@ -224,11 +225,13 @@ export async function startRealtime(client, userId) {
 
       // 3. Lắng nghe tín hiệu broadcast từ các thiết bị khác
       channel.on('broadcast', { event: 'sync_signal' }, ({ payload }) => {
-        handleIncomingSignal(payload);
+        if (currentSeq === _startSeq && _activeChannel === channel) handleIncomingSignal(payload);
       });
 
       // 4. Theo dõi trạng thái kết nối
+      _activeChannel = channel;
       channel.subscribe((status, err) => {
+        if (currentSeq !== _startSeq || _activeChannel !== channel) return;
         if (status === 'SUBSCRIBED') {
           _consecutiveErrors = 0;
           notifyRealtimeStatusChange('active');
@@ -241,10 +244,8 @@ export async function startRealtime(client, userId) {
           handleChannelFailure(status, err);
         }
       });
-
-      _activeChannel = channel;
     } catch (err) {
-      handleChannelFailure('CHANNEL_ERROR', err);
+      if (currentSeq === _startSeq) handleChannelFailure('CHANNEL_ERROR', err);
     } finally {
       if (_startingTopic === topic && currentSeq === _startSeq) {
         _startingTopic = null;
@@ -513,7 +514,12 @@ function scheduleRealtimeSync() {
  */
 async function executeRealtimeSync() {
   try {
-    const res = await runAutoSync(_supabaseClient, { src: 'realtime' });
+    const seq = _startSeq;
+    const userId = _currentUserId;
+    if (!userId) return;
+    const isCurrent = () => seq === _startSeq && userId === _currentUserId;
+    const res = await runAutoSync(_supabaseClient, { src: 'realtime', expectedUserId: userId, isCurrent });
+    if (!isCurrent()) return;
 
     // Nếu khóa bận (đang có lượt sync khác chạy) -> đánh dấu chạy lại một lần sau khi xong
     if (res && res.reason === 'locked') {
@@ -618,22 +624,23 @@ function attachAuthListener(client) {
 
   _authClient = client;
   try {
-    const { data: { subscription } } = client.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT' || !session?.user) {
         stopRealtime();
         _currentUserId = null;
       } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-        if (session.access_token && _supabaseClient?.realtime && typeof _supabaseClient.realtime.setAuth === 'function') {
-          try {
-            await _supabaseClient.realtime.setAuth(session.access_token);
-          } catch {}
-        }
-        if (session.user?.id) {
-          _currentUserId = session.user.id;
-          if (canEnableRealtime()) {
-            startRealtime(_supabaseClient, session.user.id).catch(() => {});
+        const userId = session.user.id;
+        if (_currentUserId && _currentUserId !== userId) stopRealtime();
+        _currentUserId = userId;
+        const seq = _startSeq;
+        queueMicrotask(() => {
+          if (seq !== _startSeq || _currentUserId !== userId || !canEnableRealtime()) return;
+          if (_activeChannel && session.access_token) {
+            Promise.resolve(client.realtime?.setAuth?.(session.access_token)).catch(() => {});
+          } else {
+            startRealtime(client, userId).catch(() => {});
           }
-        }
+        });
       }
     });
     _authSubscription = subscription;

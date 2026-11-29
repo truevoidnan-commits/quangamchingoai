@@ -12,6 +12,7 @@
  *    - resyncNovel tự động đẩy lên Cloud.
  */
 
+import { registerTestAccount } from './occ-test-account.mjs';
 import assert from 'assert';
 
 class LocalStorageMock {
@@ -191,6 +192,7 @@ try {
 
   const mockSupabase = {
     auth: {
+      getSession: async () => ({ data: { session: { user: { id: userId } } } }),
       getUser: async () => ({ data: { user: { id: userId } } }),
     },
     storage: {
@@ -237,6 +239,7 @@ try {
   };
 
   console.log('--- Test 1: Gọi resyncNovel khi Cloud bị ghi đè thiếu 33 chương ---');
+  registerTestAccount(mockSupabase, userId);
   const res = await resyncNovel(novelId, { supabase: mockSupabase, userId, skipLock: true });
 
   console.log('  Kết quả resyncNovel:', res);

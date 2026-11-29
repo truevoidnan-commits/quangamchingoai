@@ -1,3 +1,4 @@
+import { claimSyncLibrary, getSyncAccount, getSyncAccountVersion, getSyncLibraryState } from '../lib/sync/syncAccount.js';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -177,8 +178,12 @@ export default function SyncPage() {
   // Conflict resolver promises
   const conflictResolverRef = useRef(null);
   const progressTimerRef = useRef(null);
+  const reloadTimerRef = useRef(null);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
+    let active = true;
+    mountedRef.current = true;
     supabase.auth.getSession().then(({ data: { session: s } }) => {
       setSession(s);
       setLoadingAuth(false);
@@ -189,7 +194,13 @@ export default function SyncPage() {
     });
 
     return () => {
+      active = false;
+      mountedRef.current = false;
       subscription.unsubscribe();
+      clearTimeout(reloadTimerRef.current);
+      conflictResolverRef.current?.('skip');
+      conflictResolverRef.current = null;
+      setConflictDialogOpen(false);
       if (progressTimerRef.current) {
         clearTimeout(progressTimerRef.current);
       }
@@ -242,6 +253,7 @@ export default function SyncPage() {
   };
 
   const startSyncProcess = async (firstSyncChoice = null) => {
+    const version = getSyncAccountVersion();
     if (!isProd && !firstSyncChoice) {
       const confirmPrompt = window.prompt(
         'Bạn đang ở môi trường test (localhost/preview). Thao tác này sẽ ghi đè hoặc thay đổi trực tiếp dữ liệu Cloud thật của bạn.\n\nVui lòng nhập chữ DONGBO để xác nhận thực hiện:'
@@ -260,10 +272,22 @@ export default function SyncPage() {
     setSyncProgress({ percent: 0, message: 'Khởi động quá trình đồng bộ...' });
 
     try {
-      const res = await performSync(supabase, {
+      const account = await getSyncAccount(supabase, session?.user?.id);
+      if (!account || !mountedRef.current || version !== getSyncAccountVersion()) return;
+      if (getSyncLibraryState(account.scope) === 'unlinked') {
+        const confirmed = window.confirm('Liên kết thư viện trong hồ sơ trình duyệt này với tài khoản đang đăng nhập? Hãy dùng hồ sơ trình duyệt riêng cho tài khoản khác. Tu vi và yêu cầu đồng bộ cũ chưa rõ chủ sở hữu vẫn được giữ trên máy ở vùng ngoại tuyến.');
+        if (!confirmed) return;
+        if (!await claimSyncLibrary(account)) {
+          throw new Error('Không thể liên kết thư viện với tài khoản này trong trình duyệt hiện tại.');
+        }
+      }
+      if (!mountedRef.current) return;
+      account.assertCurrent();
+      const res = await performSync(account.client, {
         firstSyncChoice,
-        onProgress: (p) => setSyncProgress(p),
+        onProgress: (p) => { if (mountedRef.current) setSyncProgress(p); },
         onConflictNovel: (novelInfo) => {
+          if (!mountedRef.current) return 'skip';
           setSyncProgress((prev) => ({
             percent: prev?.percent || 0,
             message: 'Đang chờ bạn chọn ở hộp thoại...',
@@ -274,6 +298,7 @@ export default function SyncPage() {
           });
         },
         onConflictCultivation: (cultivationInfo) => {
+          if (!mountedRef.current) return 'skip';
           setSyncProgress((prev) => ({
             percent: prev?.percent || 0,
             message: 'Đang chờ bạn chọn ở hộp thoại...',
@@ -285,6 +310,7 @@ export default function SyncPage() {
         },
       });
 
+      if (!mountedRef.current || !account.isCurrent()) return;
       if (res?.locked) {
         alert(res.message || 'Đang có một lần đồng bộ khác chạy, thử lại sau giây lát.');
         setSyncProgress(null);
@@ -321,16 +347,17 @@ export default function SyncPage() {
 
       if (res.cultivationUpdatedFromCloud) {
         setNeedsReload(true);
-        setTimeout(() => {
-          window.location.reload();
+        reloadTimerRef.current = setTimeout(() => {
+          if (mountedRef.current && account.isCurrent()) window.location.reload();
         }, 1500);
       }
     } catch (err) {
+      if (!mountedRef.current || version !== getSyncAccountVersion()) return;
       console.warn('Sync error:', err);
       setSyncProgress(null);
       setSyncError(`Lỗi đồng bộ: ${err.message || 'Đã xảy ra lỗi không xác định.'}`);
     } finally {
-      setIsSyncing(false);
+      if (mountedRef.current && version === getSyncAccountVersion()) setIsSyncing(false);
     }
   };
 

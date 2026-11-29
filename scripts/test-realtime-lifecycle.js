@@ -9,6 +9,7 @@
  * (f) Không start trùng khi SIGNED_IN lặp / TOKEN_REFRESHED nhiều lần.
  */
 
+import { registerTestAccount } from './occ-test-account.mjs';
 import assert from 'assert';
 
 // -------------------------------------------------------------
@@ -222,6 +223,7 @@ try {
 
   const mockClient = createMockClient(null); // Không có session ban đầu
 
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
 
   // Đợi một chút cho promise getSession() xử lý
@@ -287,6 +289,7 @@ try {
   };
   const mockClient = createMockClient(userSession);
 
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
   await new Promise((r) => setTimeout(r, 80));
 
@@ -331,6 +334,7 @@ try {
   };
   const mockClient = createMockClient(userSession);
 
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
   await new Promise((r) => setTimeout(r, 80));
   assert.strictEqual(getRealtimeStatus(), 'active');
@@ -392,6 +396,7 @@ try {
   };
   const mockClient = createMockClient(userSession);
 
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
   await new Promise((r) => setTimeout(r, 80));
   assert.strictEqual(getRealtimeStatus(), 'active');
@@ -449,6 +454,7 @@ try {
   };
   const mockClient = createMockClient(userSession);
 
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
   await new Promise((r) => setTimeout(r, 80));
 
@@ -505,6 +511,7 @@ try {
   };
   const mockClient = createMockClient(userSession);
 
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
   await new Promise((r) => setTimeout(r, 80));
 
@@ -615,6 +622,7 @@ try {
   const mockClient = createMockClient(userSession, { getSessionDelay: 20 });
 
   // initAutoSync sẽ đăng ký onAuthStateChange và gọi client.auth.getSession().then(...)
+  registerTestAccount(mockClient);
   initAutoSync(mockClient);
 
   // Đồng thời phát INITIAL_SESSION (như Supabase client làm khi mở app đã đăng nhập)

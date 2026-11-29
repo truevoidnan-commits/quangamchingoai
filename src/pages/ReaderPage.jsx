@@ -1,3 +1,4 @@
+import { getSyncAccountVersion } from '../lib/sync/syncAccount.js';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
@@ -387,13 +388,15 @@ export default function ReaderPage() {
     updateSettings(updates);
   }, [settings, updateSettings, cancelPositioning]);
 
+  const [accountVersion] = useState(getSyncAccountVersion);
+
   // Persist the position measured on native reader input, never the DOM at flush time.
   const saveCurrentPositionImmediate = useCallback(() => {
     clearTimeout(positionTimerRef.current);
     positionTimerRef.current = null;
     const pending = pendingPositionRef.current;
     pendingPositionRef.current = null;
-    if (!pending) return false;
+    if (!pending || accountVersion !== getSyncAccountVersion()) return false;
 
     const { novelId, chapterId, anchor, gesture, updatedAt } = pending;
     // A cloud pull or another tab may have supplied newer progress during the debounce.
@@ -408,7 +411,7 @@ export default function ReaderPage() {
     gesture.updatedAt = updatedAt;
     notifyReadingProgressChanged();
     return true;
-  }, []);
+  }, [accountVersion]);
 
   const saveAndFlushPosition = useCallback(() => {
     if (saveCurrentPositionImmediate()) flushReadingProgress();
@@ -485,11 +488,14 @@ export default function ReaderPage() {
 
   // Lưu lại thời gian ngộ đạo vào localStorage để không bị mất khi thoát trang
   useEffect(() => {
-    localStorage.setItem(getCultivationKey('pending_seconds'), cycleSeconds.toString());
-  }, [cycleSeconds]);
+    if (accountVersion === getSyncAccountVersion()) {
+      localStorage.setItem(getCultivationKey('pending_seconds'), cycleSeconds.toString());
+    }
+  }, [accountVersion, cycleSeconds]);
 
   // Record an explicit chapter navigation. Cloud jumps and passive opens preserve the pulled timestamp.
   useEffect(() => {
+    if (accountVersion !== getSyncAccountVersion()) return;
     if (isContentLoading || !chapter || String(chapter.id) !== chapterId
       || effectiveLocationKey === 'default' || location.state?.passiveReader) return;
     if (!canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })) return;
@@ -497,14 +503,16 @@ export default function ReaderPage() {
     const { scrollY, ...position } = getReadingAnchor(document);
     saveReadingProgress(activeNovelId, { ...position, chapterId: chapter.id, scrollTop: scrollY });
     flushReadingProgress();
-  }, [chapter?.id, chapterId, isContentLoading, activeNovelId, effectiveLocationKey, pullProgressDone, location.state?.passiveReader]);
+  }, [accountVersion, chapter?.id, chapterId, isContentLoading, activeNovelId, effectiveLocationKey, pullProgressDone, location.state?.passiveReader]);
 
   // Bộ đếm ngộ đạo thực tế (mỗi giây tăng 1s, đủ 60s tự động cộng tu vi và rơi cơ duyên)
   useEffect(() => {
     if (!chapter || loading || shouldWaitForPull) return;
 
     const interval = setInterval(() => {
+      if (accountVersion !== getSyncAccountVersion()) return;
       setCycleSeconds(prev => {
+        if (accountVersion !== getSyncAccountVersion()) return prev;
         if (prev + 1 >= 60) {
           try {
             const res = gainReadingExp(activeNovelId, chapter.id, 2000);
@@ -532,7 +540,7 @@ export default function ReaderPage() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp]);
+  }, [accountVersion, chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp]);
 
   useLayoutEffect(() => {
     if (!chapter || String(chapter.id) !== chapterId || isContentLoading) return;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerTestAccount, seedLibraryOwner } from './occ-test-account.mjs';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 
 // -------------------------------------------------------------
@@ -447,6 +448,7 @@ class SimulatedDevice {
 
     // Map global localStorage proxy to this device's storageStore
     global.localStorage.store = this.storageStore;
+    seedLibraryOwner('user_123');
     global.localStorage.setItem(DEVICE_ID_KEY, this.deviceId);
 
     // Map IndexedDB
@@ -471,6 +473,7 @@ describe('Đồng bộ hai thiết bị (Thiết bị A - Laptop vs Thiết bị
 
   beforeEach(() => {
     supabaseMock = new MockSupabaseClient('user_123');
+    registerTestAccount(supabaseMock, 'user_123');
     devA = new SimulatedDevice('Laptop', 'dev_laptop_111', supabaseMock);
     devB = new SimulatedDevice('Mobile', 'dev_mobile_222', supabaseMock);
     setCachedUserIdForTesting('user_123');
@@ -525,7 +528,7 @@ describe('Đồng bộ hai thiết bị (Thiết bị A - Laptop vs Thiết bị
     // Thiết bị A kết nối mạng và sync trước
     devA.activate();
     const syncResA = await runAutoSync(supabaseMock);
-    assert.strictEqual(syncResA.success, true, 'Thiết bị A phải đồng bộ thành công');
+    assert.strictEqual(syncResA.success, true, JSON.stringify(syncResA));
 
     const cloudAfterA = supabaseMock.tables.cultivation.get('user_123');
     assert.strictEqual(cloudAfterA.rev, 11, 'Cloud rev phải được nâng lên 11 từ A');

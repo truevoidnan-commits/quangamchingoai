@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerTestAccount } from './occ-test-account.mjs';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 
 // -------------------------------------------------------------
@@ -415,6 +416,7 @@ describe('Nhiệm vụ 3A: Chặn Quick Push ghi đè tu vi cũ', () => {
   beforeEach(() => {
     supabaseMock = new MockSupabaseClient('user_123');
     global.localStorage.clear();
+    registerTestAccount(supabaseMock, 'user_123');
     releaseSyncLock();
     resetBackoff();
     setCachedUserIdForTesting('user_123');
@@ -616,7 +618,7 @@ describe('Nhiệm vụ 3A: Chặn Quick Push ghi đè tu vi cũ', () => {
 
     // Khi chạy đồng bộ chính đầy đủ:
     const syncRes = await runAutoSync(supabaseMock, { src: 'auto' });
-    assert.strictEqual(syncRes.success, true, 'runAutoSync phải thành công');
+    assert.strictEqual(syncRes.success, true, JSON.stringify(syncRes));
 
     // Cloud phải nhận được rev 11, 1100 EXP từ đồng bộ chính
     const cloudAfter = supabaseMock.tables.cultivation.get('user_123');

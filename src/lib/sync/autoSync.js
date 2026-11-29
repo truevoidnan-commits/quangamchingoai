@@ -1,3 +1,4 @@
+import { getSyncAccount, hasSyncLibraryAccess, scopedSyncKey, subscribeSyncAccount } from './syncAccount.js';
 /**
  * src/lib/sync/autoSync.js
  * Đồng bộ hai chiều tự động cho Phase 2 (Ưu tiên việc nhẹ trước, truyện nặng sau).
@@ -148,7 +149,7 @@ export function setAutoSyncEnabled(enabled) {
 export function getSyncStatus() {
   let status = null;
   try {
-    const raw = localStorage.getItem(SYNC_STATUS_KEY);
+    const raw = localStorage.getItem(scopedSyncKey(SYNC_STATUS_KEY));
     if (raw) status = JSON.parse(raw);
   } catch {}
 
@@ -167,7 +168,7 @@ export function getSyncStatus() {
     const now = Date.now();
     let lockActive = false;
     try {
-      const lockRaw = localStorage.getItem(SYNC_LOCK_KEY);
+      const lockRaw = localStorage.getItem(scopedSyncKey(SYNC_LOCK_KEY));
       const lockTs = parseInt(lockRaw || '0', 10);
       if (lockTs > 0 && now - lockTs < SYNC_LOCK_TIMEOUT_MS) {
         lockActive = true;
@@ -186,7 +187,7 @@ export function getSyncStatus() {
         message: 'Lần đồng bộ trước bị gián đoạn',
       };
       try {
-        localStorage.setItem(SYNC_STATUS_KEY, JSON.stringify(status));
+        localStorage.setItem(scopedSyncKey(SYNC_STATUS_KEY), JSON.stringify(status));
       } catch {}
       logSyncEvent({
         level: 'warn',
@@ -214,7 +215,7 @@ export function setSyncStatus(patch) {
     next.heartbeatAt = now;
   }
   try {
-    localStorage.setItem(SYNC_STATUS_KEY, JSON.stringify(next));
+    localStorage.setItem(scopedSyncKey(SYNC_STATUS_KEY), JSON.stringify(next));
   } catch {}
   notifyStatusChange(next);
 }
@@ -244,23 +245,14 @@ export function recordBackoffFailure() {
  * Fast-forward Tu vi khi mở app (chờ tối đa timeoutMs, mặc định 3 giây)
  */
 export async function pullCultivationBeforeMeditation(customSupabase = null, { timeoutMs = 3000 } = {}) {
-  const client = customSupabase || supabase;
-  if (!client || !client.auth) return { skipped: true };
   if (getActiveProfile() !== 'real') return { skipped: true, reason: 'sandbox_profile' };
-
-  let session = null;
-  try {
-    const { data } = await client.auth.getSession();
-    session = data?.session;
-  } catch {
-    return { skipped: true };
-  }
-  if (!session?.user) return { skipped: true };
-
-  const userId = session.user.id;
+  const account = await getSyncAccount(customSupabase || supabase);
+  if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  const { client, userId } = account;
   // 0. Nếu đang có pending request dở dang -> Ưu tiên hòa giải trước, không tự động kéo đè
   if (getPendingCultivationRequest()) {
     const recRes = await reconcilePendingCultivationRequest(client, userId);
+    account.assertCurrent();
     if (!recRes.reconciled || recRes.conflict) {
       return { skipped: true, reason: 'pending_request_unreconciled' };
     }
@@ -298,6 +290,8 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
     });
 
     const res = await Promise.race([fetchPromise, timeoutPromise]);
+    await account.verify();
+    account.assertCurrent();
     if (timeoutId) clearTimeout(timeoutId);
 
     const { data: cloudCult, error } = res || {};
@@ -332,6 +326,7 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
       if (localPending === lastSyncedPending) {
         syncedPending = cloudPending;
         try {
+          account.assertCurrent();
           localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(cloudPending));
         } catch {}
       } else {
@@ -339,6 +334,7 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
       }
 
       try {
+        account.assertCurrent();
         localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cloudState));
       } catch {}
 
@@ -409,32 +405,20 @@ export async function runAutoSync(customSupabase = null, options = {}) {
   }
 
   // Khóa chống chạy trùng
-  const lockAcquired = acquireSyncLock();
+  const account = await getSyncAccount(customSupabase || supabase, options.expectedUserId);
+  if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  if (options.isCurrent && !options.isCurrent()) return { skipped: true, reason: 'stale_trigger' };
+  const { client, userId } = account;
+  _cachedUserId = userId;
+  const lockAcquired = acquireSyncLock(account.scope);
   if (!lockAcquired) {
     logSyncEvent({ level: 'info', src: syncSource, evt: 'lock_busy' });
     return { skipped: true, reason: 'locked' };
   }
 
-  const client = customSupabase || supabase;
-  let session = null;
-  try {
-    const { data: { session: s }, error: authErr } = await client.auth.getSession();
-    if (authErr || !s?.user) {
-      releaseSyncLock();
-      return { skipped: true, reason: 'not_logged_in' };
-    }
-    session = s;
-    if (session?.user?.id) {
-      _cachedUserId = session.user.id;
-    }
-  } catch (err) {
-    releaseSyncLock();
-    return { skipped: true, reason: 'auth_error' };
-  }
-
   const syncStartTime = Date.now();
-  const userId = session.user.id;
   const pushedScopes = new Set();
+  account.assertCurrent();
   setSyncStatus({ state: 'syncing', message: 'Đang đồng bộ tiến độ và tu vi...' });
   logSyncEvent({ level: 'info', src: syncSource, evt: 'sync_started' });
 
@@ -492,6 +476,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     });
 
     if (firstSyncCheck.bothHaveData && (ledger.lastSyncedAt === 0 || !ledger.lastSyncedAt)) {
+      account.assertCurrent();
       setSyncStatus({
         state: 'attention',
         attentionReason: 'first_sync',
@@ -499,7 +484,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         parallelDeviceDetected,
       });
       logSyncEvent({ level: 'warn', src: syncSource, evt: 'first_sync_attention' });
-      releaseSyncLock();
+      releaseSyncLock(account.scope);
       return { attention: true, reason: 'first_sync' };
     }
 
@@ -626,8 +611,10 @@ export async function runAutoSync(customSupabase = null, options = {}) {
       errors.push(e.message);
     }
 
-    refreshSyncLock();
+    refreshSyncLock(account.scope);
 
+    await account.verify();
+    account.assertCurrent();
     // D. Đồng bộ Tu Vi (Cultivation - chỉ hồ sơ Thật)
     let skipCultivation = false;
 
@@ -643,6 +630,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     // 2. Nếu có pending request và chưa bị xung đột chặn: thực hiện hòa giải
     if (!skipCultivation && getPendingCultivationRequest()) {
       const recRes = await reconcilePendingCultivationRequest(client, userId);
+      account.assertCurrent();
       if (!recRes.reconciled) {
         // Reconciliation thất bại (network error / timeout) hoặc server MAINTENANCE:
         // Tuyệt đối không tiếp tục push hoặc fast-forward, không tự xóa pending request,
@@ -695,6 +683,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
           freshCultErr = fetchFreshErr;
         }
 
+        account.assertCurrent();
         if (freshCultErr || !freshCloudCult || typeof freshCloudCult.rev !== 'number' || (committedRev > 0 && freshCloudCult.rev < committedRev)) {
           skipCultivation = true;
           logSyncEvent({
@@ -769,6 +758,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         if (localPending === lastSyncedPending) {
           syncedPending = cloudPending;
           try {
+            account.assertCurrent();
             localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(cloudPending));
           } catch {}
         } else {
@@ -776,6 +766,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         }
 
         try {
+          account.assertCurrent();
           localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cloudState));
         } catch {}
 
@@ -814,7 +805,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
               payloadState: JSON.parse(JSON.stringify(localState)),
               createdAt: Date.now(),
             };
-            savePendingCultivationRequest(inFlightSnapshot);
+            if (!savePendingCultivationRequest(inFlightSnapshot)) throw new Error('Không thể lưu yêu cầu OCC trước khi gửi.');
           }
 
           const occRes = await commitCultivationOCC(client, userId, {
@@ -825,8 +816,11 @@ export async function runAutoSync(customSupabase = null, options = {}) {
             idempotencyKey: inFlightSnapshot.idempotencyKey,
           });
 
+          account.assertCurrent();
+          if (getPendingCultivationRequest()?.idempotencyKey !== inFlightSnapshot.idempotencyKey) {
+            throw new Error('Yêu cầu OCC đang chờ đã thay đổi.');
+          }
           if (occRes.status === 'SUCCESS') {
-            clearPendingCultivationRequest();
             const committedRev = occRes.rev || occRes.committed_rev;
             const nowTime = Date.now();
             pushedScopes.add('cultivation');
@@ -838,6 +832,8 @@ export async function runAutoSync(customSupabase = null, options = {}) {
               lastPendingPushAt: nowTime,
               conflictPending: false,
             };
+            if (!saveSyncLedger(ledger)) throw new Error('Chưa thể lưu xác nhận OCC trên máy.');
+            clearPendingCultivationRequest();
             clearCultivationConflictState();
 
             // Kiểm tra nếu là Idempotent Replay và Cloud đã có revision mới hơn từ thiết bị khác
@@ -883,6 +879,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     }
 
     // LƯU SỔ ĐỒNG BỘ NGAY SAU GIAI ĐOẠN NHẸ để không mất kết quả nếu giai đoạn nặng sau đó lỗi
+    account.assertCurrent();
     saveSyncLedger(ledger);
     logSyncEvent({
       level: 'info',
@@ -986,7 +983,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     const totalHeavy = heavyTasks.length;
 
     for (let i = 0; i < totalHeavy; i++) {
-      refreshSyncLock();
+      refreshSyncLock(account.scope);
       const task = heavyTasks[i];
       const taskStartTime = Date.now();
       const isHidden = task.isHidden;
@@ -994,15 +991,17 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         ? `Đang tải truyện ẩn ${i + 1}/${totalHeavy}...`
         : `Đang tải truyện ${i + 1}/${totalHeavy}: "${task.title}"...`;
 
+      account.assertCurrent();
       setSyncStatus({ state: 'syncing', message: displayMsg });
 
       if (task.type === 'conflict') {
         try {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const mergeResult = await mergeNovelWithCloud(client, userId, task.novelId, task.cloudRow, ledger);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           cloudLibraryModified = true;
           newlyPulledNovels.push(task.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           logSyncEvent({
             level: 'info',
@@ -1033,11 +1032,12 @@ export async function runAutoSync(customSupabase = null, options = {}) {
 
       if (task.type === 'pull') {
         try {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           await pullNovelFromCloud(client, userId, task.cloudRow, ledger);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           cloudLibraryModified = true;
           newlyPulledNovels.push(task.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           logSyncEvent({
             level: 'info',
@@ -1067,11 +1067,12 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         }
 
         try {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const pushRes = await pushNovelToCloud(client, userId, task.novelId, task.localItem, ledger);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           pushedScopes.add('content');
           pushedScopes.add('library');
+          account.assertCurrent();
           saveSyncLedger(ledger);
           logSyncEvent({
             level: 'info',
@@ -1091,10 +1092,11 @@ export async function runAutoSync(customSupabase = null, options = {}) {
 
       if (task.type === 'push_dirty') {
         try {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const pushRes = await pushNovelToCloud(client, userId, task.novelId, task.localItem, ledger);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           pushedScopes.add('content');
+          account.assertCurrent();
           saveSyncLedger(ledger);
           logSyncEvent({
             level: 'info',
@@ -1119,19 +1121,20 @@ export async function runAutoSync(customSupabase = null, options = {}) {
             .download(`${userId}/${task.novelId}.json.gz`);
           if (downloadErr) throw downloadErr;
           if (blob) {
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
             const rawChapters = await decompressChapters(blob, `${task.novelId}.json.gz`);
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
             setSyncBypassDirty(true);
             try {
               await saveChaptersBulk(rawChapters, { skipDirty: true });
             } finally {
               setSyncBypassDirty(false);
             }
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
             recordContentPulled(ledger, task.novelId, task.cloudRow.content_updated_at);
             if (!ledger.novels[task.novelId]) ledger.novels[task.novelId] = {};
             ledger.novels[task.novelId].lastPulledAt = Date.now();
+            account.assertCurrent();
             saveSyncLedger(ledger);
             newlyPulledNovels.push(task.novelId);
             logSyncEvent({
@@ -1182,11 +1185,13 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     // nhưng lưu những gì đã thật sự thành công để lần sau không bị xung đột giả
     if (errors.length > 0) {
       if (ledger) {
+        account.assertCurrent();
         saveSyncLedger(ledger);
       }
       recordBackoffFailure();
       recordSyncFailure(errors);
-      releaseSyncLock();
+      releaseSyncLock(account.scope);
+      account.assertCurrent();
       setSyncStatus({
         state: 'error',
         message: errors[0],
@@ -1204,6 +1209,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
 
     // Ghi nhận hoàn tất vào ledger và reset backoff
     ledger.lastSyncedAt = Date.now();
+    account.assertCurrent();
     saveSyncLedger(ledger);
     resetBackoff();
     recordSyncSuccess();
@@ -1218,6 +1224,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     } catch {}
 
     if (hasAttention) {
+      account.assertCurrent();
       setSyncStatus({
         state: 'attention',
         attentionReason,
@@ -1225,17 +1232,18 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         lastSyncedAt: ledger.lastSyncedAt,
         parallelDeviceDetected,
       });
-      releaseSyncLock();
+      releaseSyncLock(account.scope);
       return { success: true, attention: true, reason: attentionReason };
     }
 
+    account.assertCurrent();
     setSyncStatus({
       state: 'idle',
       message: 'Đã đồng bộ',
       lastSyncedAt: ledger.lastSyncedAt,
       parallelDeviceDetected,
     });
-    releaseSyncLock();
+    releaseSyncLock(account.scope);
 
     logSyncEvent({
       level: 'info',
@@ -1248,12 +1256,14 @@ export async function runAutoSync(customSupabase = null, options = {}) {
   } catch (err) {
     if (ledger) {
       try {
+        account.assertCurrent();
         saveSyncLedger(ledger);
       } catch {}
     }
     recordBackoffFailure();
     recordSyncFailure(err);
-    releaseSyncLock();
+    releaseSyncLock(account.scope);
+    account.assertCurrent();
     setSyncStatus({
       state: 'error',
       message: `Lỗi đồng bộ tự động: ${err.message}`,
@@ -1306,14 +1316,11 @@ export function triggerLibraryDebouncedAutoSync(customSupabase = null) {
 export async function quickPushLibraryMetadata(customSupabase = null) {
   if (!isProductionHost() || !isAutoSyncEnabled()) return;
   if (getActiveProfile() !== 'real') return;
-  const client = customSupabase || supabase;
-  if (!client?.auth) return;
+  const account = await getSyncAccount(customSupabase || supabase);
+  if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  const { client, userId } = account;
 
   try {
-    const { data: { session } } = await client.auth.getSession();
-    if (!session?.user) return;
-    const userId = session.user.id;
-
     const ledger = getSyncLedger();
     const library = getLibrary({ includeHidden: true });
     let pushedLibrary = false;
@@ -1345,7 +1352,8 @@ export async function quickPushLibraryMetadata(customSupabase = null) {
           if (!ledger.novels) ledger.novels = {};
           if (!ledger.novels[item.id]) ledger.novels[item.id] = {};
           ledger.novels[item.id].lastSyncedMetaAt = item.updatedAt;
-          saveSyncLedger(ledger);
+          account.assertCurrent();
+    saveSyncLedger(ledger);
           pushedLibrary = true;
         }
       }
@@ -1364,14 +1372,11 @@ export async function quickPushLibraryMetadata(customSupabase = null) {
 export async function quickSyncCloudMetadata(customSupabase = null) {
   if (!isProductionHost() || !isAutoSyncEnabled()) return false;
   if (getActiveProfile() !== 'real') return false;
-  const client = customSupabase || supabase;
-  if (!client?.auth) return false;
+  const account = await getSyncAccount(customSupabase || supabase);
+  if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  const { client, userId } = account;
 
   try {
-    const { data: { session } } = await client.auth.getSession();
-    if (!session?.user) return false;
-    const userId = session.user.id;
-
     // Chỉ select id, title, is_hidden, chapter_count, updated_at (KHÔNG select cover và description)
     const { data: cloudNovels, error } = await client
       .from('novels')
@@ -1403,7 +1408,8 @@ export async function quickSyncCloudMetadata(customSupabase = null) {
     }
 
     if (changed) {
-      saveSyncLedger(ledger);
+      account.assertCurrent();
+    saveSyncLedger(ledger);
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
         try {
           window.dispatchEvent(new CustomEvent('tcl_library_updated'));
@@ -1430,10 +1436,10 @@ export function initAutoSync(customSupabase = null) {
   // Khởi động kết nối Realtime Signal cho người dùng đã đăng nhập
   const client = customSupabase || supabase;
   if (client?.auth) {
-    client.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user?.id) {
-        _cachedUserId = session.user.id;
-        startRealtime(client, session.user.id).catch(() => {});
+    getSyncAccount(client).then((account) => {
+      if (account?.isCurrent()) {
+        _cachedUserId = account.userId;
+        startRealtime(client, account.userId).catch(() => {});
       }
     }).catch(() => {});
 
@@ -1451,7 +1457,7 @@ export function initAutoSync(customSupabase = null) {
                 startRealtime(client, session.user.id).catch(() => {});
               }
               if (event === 'SIGNED_IN' && prevUserId !== session.user.id) {
-                runAutoSync(client, { src: 'login' }).catch(() => {});
+                queueMicrotask(() => runAutoSync(client, { src: 'login', expectedUserId: session.user.id }).catch(() => {}));
               }
             }
           }
@@ -1543,18 +1549,9 @@ export function notifyReadingProgressChanged(customSupabase = null) {
 export async function quickPushProgressAndCultivation(customSupabase = null) {
   if (!isProductionHost() || !isAutoSyncEnabled()) return { skipped: true, reason: 'disabled' };
   if (getActiveProfile() !== 'real') return { skipped: true, reason: 'sandbox_profile' };
-  const client = customSupabase || supabase;
-  if (!client?.auth) return { skipped: true, reason: 'no_client' };
-
+  const account = await getSyncAccount(customSupabase || supabase);
+  if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
   try {
-    let userId = _cachedUserId;
-    if (!userId) {
-      const { data: { session } } = await client.auth.getSession();
-      if (!session?.user) return { skipped: true, reason: 'not_logged_in' };
-      userId = session.user.id;
-      _cachedUserId = userId;
-    }
-
     const ledger = getSyncLedger();
     const localState = getCultivationState();
     const localRev = typeof localState?._rev === 'number' ? localState._rev : 0;
@@ -1607,20 +1604,10 @@ export async function flushReadingProgress(customSupabase = null) {
     return { flushed: 0, reason: 'offline' };
   }
 
-  const client = customSupabase || supabase;
-  if (!client?.auth) return { flushed: 0, reason: 'no_client' };
-
-  let userId = _cachedUserId;
-  if (!userId) {
-    try {
-      const { data: { session } } = await client.auth.getSession();
-      if (!session?.user?.id) return { flushed: 0, reason: 'not_logged_in' };
-      userId = session.user.id;
-      _cachedUserId = userId;
-    } catch {
-      return { flushed: 0, reason: 'not_logged_in' };
-    }
-  }
+  const account = await getSyncAccount(customSupabase || supabase);
+  if (!account) return { flushed: 0, reason: 'not_logged_in' };
+  if (!hasSyncLibraryAccess(account)) return { flushed: 0, reason: 'library_account_unavailable' };
+  const { client, userId } = account;
 
   try {
     const library = getLibrary({ includeHidden: true });
@@ -1663,6 +1650,7 @@ export async function flushReadingProgress(customSupabase = null) {
         }
 
         // c. Chỉ khi (a) hoặc (b) ghi thành công mới set lastSyncedProgressAt và đếm pushedCount
+        account.assertCurrent();
         if (pushed) {
           if (!ledger.novels) ledger.novels = {};
           if (!ledger.novels[item.id]) ledger.novels[item.id] = {};
@@ -1673,6 +1661,7 @@ export async function flushReadingProgress(customSupabase = null) {
     }
 
     if (pushedCount > 0) {
+      account.assertCurrent();
       saveSyncLedger(ledger);
       notifyOtherDevices(['progress']);
       logSyncEvent({

@@ -10,6 +10,7 @@
  * (e) lỗi upsert không throw ra ngoài và lần sau vẫn thử lại.
  */
 
+import { registerTestAccount } from './occ-test-account.mjs';
 import assert from 'assert';
 
 // -------------------------------------------------------------
@@ -326,6 +327,7 @@ async function runProgressFlushTests() {
     global.document.visibilityState = 'visible';
 
     const client = new MockProgressSupabaseClient('user_flush_A');
+    registerTestAccount(client, 'user_flush_A');
     initAutoSync(client);
     await sleep(20);
 
@@ -406,6 +408,7 @@ async function runProgressFlushTests() {
     setAutoSyncEnabled(true);
 
     const client = new MockProgressSupabaseClient('user_flush_B');
+    registerTestAccount(client, 'user_flush_B');
     setCachedUserIdForTesting('user_flush_B');
 
     saveLibrary([
@@ -451,6 +454,7 @@ async function runProgressFlushTests() {
     setAutoSyncEnabled(true);
 
     const client = new MockProgressSupabaseClient('user_flush_C');
+    registerTestAccount(client, 'user_flush_C');
     setCachedUserIdForTesting('user_flush_C');
 
     saveLibrary([{ id: 'nov_doorbell', title: 'Truyện Chuông Cửa' }]);
@@ -482,6 +486,7 @@ async function runProgressFlushTests() {
     setHostOverrideForTesting('test.github.io');
 
     const client = new MockProgressSupabaseClient('user_flush_D');
+    registerTestAccount(client, 'user_flush_D');
     saveLibrary([{ id: 'nov_guard', title: 'Truyện Bảo Vệ' }]);
     saveReadingProgress('nov_guard', { chapterId: 'ch_1', updatedAt: 9000 });
 
@@ -526,6 +531,7 @@ async function runProgressFlushTests() {
     setAutoSyncEnabled(true);
 
     const client = new MockProgressSupabaseClient('user_flush_E');
+    registerTestAccount(client, 'user_flush_E');
     setCachedUserIdForTesting('user_flush_E');
 
     saveLibrary([{ id: 'nov_err', title: 'Truyện Lỗi Mạng' }]);
@@ -573,6 +579,7 @@ async function runProgressFlushTests() {
     setAutoSyncEnabled(true);
 
     const client = new MockProgressSupabaseClient('user_flush_F');
+    registerTestAccount(client, 'user_flush_F');
     setCachedUserIdForTesting('user_flush_F');
 
     saveLibrary([

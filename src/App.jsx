@@ -57,7 +57,7 @@ function ScrollRestorer() {
       }
     } catch (e) {}
     import('./lib/comics/comicDb.js').then((m) => m.cleanOrphanImportingVolumes()).catch(() => {});
-    pullCultivationBeforeMeditation().finally(() => {
+    pullCultivationBeforeMeditation().catch(() => {}).finally(() => {
       initAutoSync();
     });
 

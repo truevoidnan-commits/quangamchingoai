@@ -1,3 +1,4 @@
+import { getSyncAccount, hasSyncLibraryAccess, getSyncTransportAccount, scopedSyncKey, SyncAccountChanged } from './syncAccount.js';
 import {
   logSyncEvent,
   recordSyncSuccess,
@@ -150,13 +151,14 @@ export async function decompressChapters(blob, path = '') {
 export function backupCultivationState(state) {
   try {
     const ts = Date.now();
-    const backupKey = `tcl_cultivation_backup_${ts}`;
+    const backupPrefix = scopedSyncKey('tcl_cultivation_backup') + '_';
+    const backupKey = backupPrefix + ts;
     localStorage.setItem(backupKey, JSON.stringify(state));
 
     const keys = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('tcl_cultivation_backup_')) {
+      if (k && k.startsWith(backupPrefix)) {
         keys.push(k);
       }
     }
@@ -239,6 +241,7 @@ export function checkFirstSyncCondition({ cloudNovels = [], cloudCultivation = n
  * Đồng bộ Mật khẩu Mật Thất (user_settings.data.vault)
  */
 export async function syncVaultPassword(supabase, userId, options = {}) {
+  const account = getSyncTransportAccount(supabase);
   const { data: userSettings, error: fetchErr } = await supabase
     .from('user_settings')
     .select('*')
@@ -309,6 +312,7 @@ export async function syncVaultPassword(supabase, userId, options = {}) {
  * Đồng bộ Cài đặt đọc (user_settings.data.reading_settings)
  */
 export async function syncReadingSettings(supabase, userId, options = {}) {
+  const account = getSyncTransportAccount(supabase);
   const { data: userSettings, error: fetchErr } = await supabase
     .from('user_settings')
     .select('*')
@@ -337,6 +341,7 @@ export async function syncReadingSettings(supabase, userId, options = {}) {
   }
 
   if (cloudSettings && cloudUpdatedAt > localUpdatedAt) {
+    account?.assertCurrent();
     saveReadingSettings(cloudSettings);
     return { pushed: false };
   } else if (localUpdatedAt > cloudUpdatedAt || (!cloudSettings && localSettings)) {
@@ -386,20 +391,11 @@ export function applyCloudReadingProgress(novelId, cloudData, cloudUpdatedAt) {
  */
 export async function pullNovelProgressNow(novelId, customSupabase = null) {
   if (!novelId) return { updated: false, reason: 'missing_novel_id' };
-  const client = customSupabase || supabase;
-  if (!client || !client.auth) return { updated: false, reason: 'no_client' };
-
-  let session = null;
-  try {
-    const { data } = await client.auth.getSession();
-    session = data?.session;
-  } catch {
-    return { updated: false, reason: 'auth_error' };
-  }
-  if (!session?.user) return { updated: false, reason: 'not_logged_in' };
+  const account = await getSyncAccount(customSupabase || supabase);
+  if (!hasSyncLibraryAccess(account)) return { updated: false, reason: 'library_account_unavailable' };
   if (getActiveProfile() !== 'real') return { updated: false, reason: 'sandbox_profile' };
 
-  const userId = session.user.id;
+  const { client, userId } = account;
   let timeoutHandle;
   try {
     const fetchPromise = client
@@ -414,6 +410,7 @@ export async function pullNovelProgressNow(novelId, customSupabase = null) {
     });
 
     const res = await Promise.race([fetchPromise, timeoutPromise]);
+    account.assertCurrent();
     const { data: cloudRow, error: fetchErr } = res || {};
     const localProg = getReadingProgress(novelId);
     const localUpdatedAt = localProg?.updatedAt || 0;
@@ -454,6 +451,7 @@ export async function pushReadingProgressIfNewer(client, userId, novelId, progre
 }
 
 export async function syncReadingProgress(supabase, userId, activeNovelIds = [], options = {}) {
+  const account = getSyncTransportAccount(supabase);
   const { data: cloudProgressList, error: fetchErr } = await supabase
     .from('progress')
     .select('*')
@@ -481,6 +479,7 @@ export async function syncReadingProgress(supabase, userId, activeNovelIds = [],
         }
       } catch {}
       localProg.updatedAt = fallbackTime || Date.now();
+      account?.assertCurrent();
       saveReadingProgress(novelId, localProg);
     }
 
@@ -491,6 +490,7 @@ export async function syncReadingProgress(supabase, userId, activeNovelIds = [],
     // 4. Chế độ cloud_master: chỉ ghi đè tiến độ local khi cloud có dòng cho truyện đó; nếu cloud không có dòng thì GIỮ tiến độ local
     if (options.mode === 'cloud_master') {
       if (cloudItem && cloudItem.data && cloudItem.data.chapterId) {
+        account?.assertCurrent();
         applyCloudReadingProgress(novelId, cloudItem.data, cloudUpdatedAt);
         progressPulled++;
       }
@@ -515,6 +515,7 @@ export async function syncReadingProgress(supabase, userId, activeNovelIds = [],
     // Nếu cloud chưa có dòng progress cho truyện đó mà local có chapterId thì luôn đẩy lên, không phụ thuộc vào so sánh thời gian.
     if (cloudItem && cloudUpdatedAt > localUpdatedAt) {
       if (cloudItem.data) {
+        account?.assertCurrent();
         applyCloudReadingProgress(novelId, cloudItem.data, cloudUpdatedAt);
         progressPulled++;
       }
@@ -548,7 +549,10 @@ export async function commitCultivationOCC(supabase, userId, {
   const now = Date.now();
 
   try {
-    const { data, error } = await supabase.rpc('sync_cultivation_occ', {
+    const account = await getSyncAccount(supabase, userId);
+    if (!account) return { status: 'ERROR', code: 'UNAUTHORIZED', message: 'Tài khoản không khớp với phiên đồng bộ.' };
+    account.assertCurrent();
+    const { data, error } = await account.client.rpc('sync_cultivation_occ', {
       p_expected_rev: typeof expectedRev === 'number' ? expectedRev : 0,
       p_state: payloadState,
       p_updated_at: now,
@@ -557,6 +561,8 @@ export async function commitCultivationOCC(supabase, userId, {
       p_request_fingerprint: requestFingerprint,
     });
 
+    await account.verify();
+    account.assertCurrent();
     if (error) {
       return {
         status: 'ERROR',
@@ -566,8 +572,13 @@ export async function commitCultivationOCC(supabase, userId, {
       };
     }
 
-    return data || { status: 'ERROR', code: 'EMPTY_RESPONSE', message: 'RPC không trả về dữ liệu' };
+    if (!data) return { status: 'ERROR', code: 'EMPTY_RESPONSE', message: 'RPC không trả về dữ liệu' };
+    if (data.status === 'SUCCESS' && (!Number.isSafeInteger(data.rev || data.committed_rev) || (data.rev || data.committed_rev) <= 0)) {
+      return { status: 'ERROR', code: 'INVALID_ACK', message: 'RPC chưa xác nhận revision đã ghi.' };
+    }
+    return data;
   } catch (err) {
+    if (err instanceof SyncAccountChanged) throw err;
     return {
       status: 'ERROR',
       code: 'NETWORK_OR_EXCEPTION',
@@ -583,6 +594,10 @@ export async function commitCultivationOCC(supabase, userId, {
  */
 export async function reconcilePendingCultivationRequest(supabase, userId) {
   if (!supabase || !userId) return { hasPending: false };
+  const account = await getSyncAccount(supabase, userId);
+  if (!account) throw new SyncAccountChanged();
+  account.assertCurrent();
+  supabase = account.client;
   const pendingReq = getPendingCultivationRequest();
   if (!pendingReq) return { hasPending: false };
 
@@ -595,10 +610,13 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
       idempotencyKey: pendingReq.idempotencyKey,
     });
 
+    account.assertCurrent();
+    if (getPendingCultivationRequest()?.idempotencyKey !== pendingReq.idempotencyKey) {
+      return { hasPending: true, reconciled: false };
+    }
     const ledger = getSyncLedger();
 
     if (occRes.status === 'SUCCESS') {
-      clearPendingCultivationRequest();
       const committedRev = occRes.rev || occRes.committed_rev;
       const now = Date.now();
       ledger.cultivation = {
@@ -609,7 +627,8 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
         lastCloudUpdatedAt: now,
         conflictPending: false,
       };
-      saveSyncLedger(ledger);
+      if (!saveSyncLedger(ledger)) throw new Error('Chưa thể lưu xác nhận OCC trên máy.');
+      clearPendingCultivationRequest();
       clearCultivationConflictState();
 
       // Kiểm tra: nếu Cloud đã có revision mới hơn từ thiết bị khác
@@ -655,6 +674,7 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
       return { hasPending: true, reconciled: false, networkError: true, error: occRes.message || occRes.error };
     }
   } catch (err) {
+    account.assertCurrent();
     return { hasPending: true, reconciled: false, networkError: true, error: err.message };
   }
 }
@@ -669,9 +689,15 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     return { skipped: true, reason: 'Sandbox profile never synced' };
   }
 
+  const account = await getSyncAccount(supabase, userId);
+  if (!account) throw new SyncAccountChanged();
+  account.assertCurrent();
+  supabase = account.client;
+
   // 0. Hòa giải pending request nếu tồn tại trước khi thực hiện kéo/đẩy
   if (getPendingCultivationRequest()) {
     const recRes = await reconcilePendingCultivationRequest(supabase, userId);
+    account.assertCurrent();
     if (!recRes.reconciled) {
       return { skipped: true, reason: 'pending_request_unreconciled' };
     }
@@ -692,6 +718,10 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     .select('*')
     .eq('user_id', userId)
     .single();
+
+  await account.verify();
+  account.assertCurrent();
+  if (fetchErr && fetchErr.code !== 'PGRST116') throw fetchErr;
 
   const ledger = passedLedger || getSyncLedger();
   const localState = getCultivationState();
@@ -780,7 +810,9 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   };
 
   const pushLocalCultivation = async (overrideExpectedRev = null) => {
-    let pendingReq = getPendingCultivationRequest();
+    account.assertCurrent();
+    const latestLocal = getCultivationState();
+    const pendingReq = getPendingCultivationRequest();
 
     // Nếu đã có pendingReq từ trước và không bị override thì tái sử dụng nguyên vẹn:
     // cùng idempotencyKey, cùng expectedRev, cùng sentLocalSeq, cùng sentPendingSeconds, cùng payloadState
@@ -789,7 +821,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       inFlightSnapshot = pendingReq;
     } else {
       const pendingSeconds = getLocalPendingSeconds();
-      const sentLocalSeq = typeof localState._seq === 'number' ? localState._seq : (localState._rev || 0);
+      const sentLocalSeq = typeof latestLocal._seq === 'number' ? latestLocal._seq : (latestLocal._rev || 0);
       const expectedRev = overrideExpectedRev !== null ? overrideExpectedRev : lastSyncedRev;
 
       inFlightSnapshot = {
@@ -798,10 +830,12 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
         sentLocalSeq,
         sentPendingSeconds: pendingSeconds,
         // Đóng băng bất biến payloadState
-        payloadState: JSON.parse(JSON.stringify(localState)),
+        payloadState: JSON.parse(JSON.stringify(latestLocal)),
         createdAt: Date.now(),
       };
-      savePendingCultivationRequest(inFlightSnapshot);
+      if (pendingReq || !savePendingCultivationRequest(inFlightSnapshot)) {
+        return { skipped: true, reason: 'pending_request_unreconciled' };
+      }
     }
 
     const occRes = await commitCultivationOCC(supabase, userId, {
@@ -812,6 +846,10 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       idempotencyKey: inFlightSnapshot.idempotencyKey,
     });
 
+    account.assertCurrent();
+    if (getPendingCultivationRequest()?.idempotencyKey !== inFlightSnapshot.idempotencyKey) {
+      return { skipped: true, reason: 'pending_request_unreconciled' };
+    }
     if (occRes.status === 'SUCCESS') {
       clearPendingCultivationRequest();
       const committedRev = occRes.rev || occRes.committed_rev;
@@ -851,12 +889,13 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       return { pushedToCloud: true, rev: committedRev, idempotentReplay: Boolean(occRes.idempotent_replay) };
     } else if (occRes.status === 'CONFLICT') {
       clearPendingCultivationRequest();
-      backupCultivationState(localState);
+      const currentLocal = getCultivationState();
+      backupCultivationState(currentLocal);
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
       saveSyncLedger(ledger);
       setCultivationConflictState({
-        local: localState,
+        local: currentLocal,
         cloud: occRes.current_cloud,
         detectedAt: Date.now(),
       });
@@ -911,6 +950,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
 
   if (isCloudRevChanged && isLocalRevChanged) {
     // CẢ HAI CÙNG ĐỔI -> Hộp thoại chọn bản (mặc định 'skip' nếu không có handler)
+    setCultivationConflictState({ local: localState, cloud: cloudCultivation, detectedAt: Date.now() });
     let choice = 'skip';
     if (typeof onConflictCultivation === 'function') {
       choice = await onConflictCultivation({
@@ -931,13 +971,15 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       });
     }
 
+    await account.verify();
+    account.assertCurrent();
     if (choice === 'cloud') {
       applyCloudCultivation(cloudCultivation);
       return { updatedFromCloud: true, conflictResolved: true };
     } else if (choice === 'local') {
       // Người dùng chọn "Giữ bản trên máy này": Gửi expected_rev = cloudRev (Cloud rev mới nhất vừa hiển thị)!
       const res = await pushLocalCultivation(cloudRev);
-      return { pushedToCloud: true, conflictResolved: true, ...res };
+      return res.pushedToCloud ? { ...res, conflictResolved: true } : res;
     } else {
       // Mặc định 'skip', lưu conflict state
       backupCultivationState(localState);
@@ -981,6 +1023,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
  * Tải và lưu trọn vẹn một truyện mới từ Cloud về máy
  */
 export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = null) {
+  const account = getSyncTransportAccount(supabase);
   const novelId = cloudRow.id;
   const contentPath = cloudRow.content_path || `${userId}/${novelId}.json.gz`;
   const { data: blob, error: downloadErr } = await supabase.storage
@@ -989,9 +1032,11 @@ export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = nu
 
   if (downloadErr) throw new Error(`Lỗi tải nội dung truyện "${cloudRow.title}": ${downloadErr.message}`);
 
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
   const chapters = await decompressChapters(blob, contentPath);
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
 
   let coverUrl = cloudRow.cover;
   let description = cloudRow.description;
@@ -1014,6 +1059,7 @@ export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = nu
 
   setSyncBypassDirty(true);
   try {
+    account?.assertCurrent();
     await saveNovel({
       id: cloudRow.id,
       title: cloudRow.title,
@@ -1025,10 +1071,14 @@ export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = nu
       updatedAt: cloudRow.updated_at,
     }, { skipDirty: true });
 
-    refreshSyncLock();
+    account?.assertCurrent();
+    refreshSyncLock(account?.scope);
+    account?.assertCurrent();
     await saveChaptersBulk(chapters, { skipDirty: true });
-    refreshSyncLock();
+    account?.assertCurrent();
+    refreshSyncLock(account?.scope);
 
+    account?.assertCurrent();
     addToLibrary({
       id: cloudRow.id,
       title: cloudRow.title,
@@ -1046,6 +1096,7 @@ export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = nu
   const currentLedger = ledger || getSyncLedger();
   recordContentPulled(currentLedger, novelId, cloudRow.content_updated_at);
   currentLedger.novels[novelId].lastSyncedMetaAt = cloudRow.updated_at;
+  account?.assertCurrent();
   clearNovelDirty(novelId);
   return { success: true };
 }
@@ -1084,11 +1135,13 @@ export function isStorageNotFoundError(err) {
  * @returns {Promise<{ merged: number, addedFromCloud: number, addedFromLocal: number, uploaded: boolean }>}
  */
 export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, ledger = null) {
+  const account = getSyncTransportAccount(supabase);
   if (!supabase || !userId || !novelId) {
     throw new Error('mergeNovelWithCloud: thiếu tham số bắt buộc.');
   }
 
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
 
   // 1. Tải nội dung từ Cloud (nếu có content_path)
   let cloudChapters = [];
@@ -1109,7 +1162,8 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
       throw new Error(`[mergeNovelWithCloud] Không tải được nội dung truyện từ Cloud (${contentPath}): ${downloadErr.message || downloadErr}`);
     }
   } else if (blob) {
-    refreshSyncLock();
+    account?.assertCurrent();
+    refreshSyncLock(account?.scope);
     try {
       cloudChapters = await decompressChapters(blob, contentPath);
       if (!Array.isArray(cloudChapters)) {
@@ -1118,7 +1172,8 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
     } catch (decompressErr) {
       throw new Error(`[mergeNovelWithCloud] Lỗi giải nén nội dung truyện từ Cloud (${contentPath}): ${decompressErr.message || decompressErr}`);
     }
-    refreshSyncLock();
+    account?.assertCurrent();
+    refreshSyncLock(account?.scope);
   } else {
     if (!cloudRow || cloudChapterCount === 0) {
       cloudChapters = [];
@@ -1128,7 +1183,8 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
   }
 
   // 2. Lấy danh sách chương Local
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
   let localChapters = [];
   try {
     localChapters = await getChapters(novelId);
@@ -1147,16 +1203,19 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
     conflictsResolved,
   } = mergeChapterSets(localChapters, cloudChapters, { preferLocalOnTie: true });
 
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
 
   // 4. Lưu hợp nhất vào IndexedDB với setSyncBypassDirty(true)
   setSyncBypassDirty(true);
   try {
+    account?.assertCurrent();
     await saveChaptersBulk(merged, { skipDirty: true });
 
     // Đồng bộ lại novel record và library item với số chương thực tế
     const localNovel = await getNovel(novelId);
     if (localNovel) {
+      account?.assertCurrent();
       await saveNovel({
         ...localNovel,
         chapterCount: merged.length,
@@ -1182,9 +1241,11 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
   let newContentUpdatedAt = cloudRow?.content_updated_at || Date.now();
 
   if (needUpload) {
-    refreshSyncLock();
+    account?.assertCurrent();
+    refreshSyncLock(account?.scope);
     const { blob, ext, contentType } = await compressChapters(JSON.stringify(merged));
-    refreshSyncLock();
+    account?.assertCurrent();
+    refreshSyncLock(account?.scope);
 
     if (blob.size > MAX_FILE_SIZE) {
       const mbSize = (blob.size / (1024 * 1024)).toFixed(1);
@@ -1228,8 +1289,10 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
     lastSyncedMetaAt: cloudRow?.updated_at || Date.now(),
   };
   if (!safetyGateTriggered) {
+    account?.assertCurrent();
     clearNovelDirty(novelId);
   }
+  account?.assertCurrent();
   saveSyncLedger(currentLedger);
 
   // 7. Cập nhật metadata thư viện (số chương thật)
@@ -1278,28 +1341,20 @@ export async function mergeNovelWithCloud(supabase, userId, novelId, cloudRow, l
 export async function resyncNovel(novelId, options = {}) {
   if (!novelId) return { success: false, error: 'Thiếu novelId' };
 
-  const client = options.supabase || supabase;
-  if (!client) return { success: false, error: 'Thiếu client Supabase' };
+  const account = await getSyncAccount(options.supabase || supabase, options.userId);
+  if (!hasSyncLibraryAccess(account)) return { success: false, error: 'Thư viện chưa được liên kết với tài khoản này.' };
+  const { client, userId } = account;
 
   let lockAcquired = false;
   if (!options.skipLock) {
-    lockAcquired = acquireSyncLock();
+    lockAcquired = acquireSyncLock(account.scope);
     if (!lockAcquired) {
       return { success: false, error: 'Tiến trình đồng bộ khác đang chạy. Vui lòng thử lại sau.' };
     }
   }
 
   try {
-    refreshSyncLock();
-    let userId = options.userId;
-    if (!userId) {
-      const { data: { user } } = await client.auth.getUser();
-      userId = user?.id;
-    }
-    if (!userId) {
-      return { success: false, error: 'Chưa đăng nhập Supabase Cloud' };
-    }
-
+    refreshSyncLock(account.scope);
     // 1. Lấy thông tin truyện từ Cloud
     const { data: cloudRows, error: fetchErr } = await client
       .from('novels')
@@ -1307,6 +1362,7 @@ export async function resyncNovel(novelId, options = {}) {
       .eq('user_id', userId)
       .eq('id', novelId);
 
+    account.assertCurrent();
     if (fetchErr) {
       throw fetchErr;
     }
@@ -1320,9 +1376,10 @@ export async function resyncNovel(novelId, options = {}) {
       if (!localItem) {
         return { success: false, error: 'Truyện không tồn tại ở cả Cloud lẫn Thư viện máy này' };
       }
-      refreshSyncLock();
+      refreshSyncLock(account.scope);
       const pushRes = await pushNovelToCloud(client, userId, novelId, localItem, ledger);
-      saveSyncLedger(ledger);
+      account.assertCurrent();
+    saveSyncLedger(ledger);
       notifyOtherDevices(['content', 'library']);
       return {
         success: true,
@@ -1334,7 +1391,7 @@ export async function resyncNovel(novelId, options = {}) {
     }
 
     // 3. Nếu Cloud đã có -> Hợp nhất nội dung qua mergeNovelWithCloud
-    refreshSyncLock();
+    refreshSyncLock(account.scope);
     const mergeRes = await mergeNovelWithCloud(client, userId, novelId, cloudRow, ledger);
 
     const cloudCount = Number(cloudRow?.chapter_count) || 0;
@@ -1355,6 +1412,7 @@ export async function resyncNovel(novelId, options = {}) {
     if (!resyncSafetyBlocked) {
       clearNovelDirty(novelId);
     }
+    account.assertCurrent();
     saveSyncLedger(ledger);
     notifyOtherDevices(['content', 'library']);
 
@@ -1370,18 +1428,21 @@ export async function resyncNovel(novelId, options = {}) {
     return { success: false, error: err.message || 'Lỗi không xác định khi đồng bộ lại truyện' };
   } finally {
     if (lockAcquired) {
-      releaseSyncLock();
+      releaseSyncLock(account.scope);
     }
   }
 }
 
 export async function pushNovelToCloud(supabase, userId, novelId, localItem, ledger = null) {
+  const account = getSyncTransportAccount(supabase);
   const novel = await getNovel(novelId);
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
   const chapters = await getChapters(novelId);
   
   const { blob, ext, contentType } = await compressChapters(JSON.stringify(chapters || []));
-  refreshSyncLock();
+  account?.assertCurrent();
+  refreshSyncLock(account?.scope);
 
   if (blob.size > MAX_FILE_SIZE) {
     const mbSize = (blob.size / (1024 * 1024)).toFixed(1);
@@ -1419,6 +1480,7 @@ export async function pushNovelToCloud(supabase, userId, novelId, localItem, led
   const currentLedger = ledger || getSyncLedger();
   recordContentPushed(currentLedger, novelId, now);
   currentLedger.novels[novelId].lastSyncedMetaAt = localItem.updatedAt || now;
+  account?.assertCurrent();
   clearNovelDirty(novelId);
   return { success: true, contentUpdatedAt: now, bytes: blob.size };
 }
@@ -1428,6 +1490,7 @@ export async function pushNovelToCloud(supabase, userId, novelId, localItem, led
  * (KHÔNG tải lại toàn bộ chương; chỉ đồng bộ title, description, cover, is_hidden, chapter_count, updated_at)
  */
 export async function syncNovelMetadata(supabase, userId, novelId, localItem, cloudRow, ledger = null) {
+  const account = getSyncTransportAccount(supabase);
   const localMetaUpdatedAt = localItem?.updatedAt || 0;
   const cloudMetaUpdatedAt = cloudRow?.updated_at || 0;
   const currentLedger = ledger || getSyncLedger();
@@ -1480,6 +1543,7 @@ export async function syncNovelMetadata(supabase, userId, novelId, localItem, cl
         n.description = description || '',
         n.coverUrl = coverUrl || '';
         n.isHidden = Boolean(isHidden);
+        account?.assertCurrent();
         await saveNovel(n, { skipDirty: true });
       }
     } finally {
@@ -1518,7 +1582,17 @@ export async function performSync(supabase, {
   firstSyncChoice = null, // 'cloud_master' | 'local_master' | 'cancel'
   mode: optionsMode = null,
 } = {}) {
-  const lockAcquired = acquireSyncLock();
+  const account = await getSyncAccount(supabase);
+  if (!hasSyncLibraryAccess(account)) {
+    return { success: false, errors: ['Thư viện chưa được liên kết với tài khoản đang đăng nhập.'] };
+  }
+  supabase = account.client;
+  const reportProgress = onProgress;
+  onProgress = (progress) => {
+    account.assertCurrent();
+    reportProgress(progress);
+  };
+  const lockAcquired = acquireSyncLock(account.scope);
   if (!lockAcquired) {
     return {
       locked: true,
@@ -1528,12 +1602,7 @@ export async function performSync(supabase, {
   }
 
   try {
-    const { data: { session }, error: authErr } = await supabase.auth.getSession();
-    if (authErr || !session?.user) {
-      throw new Error('Chưa đăng nhập Supabase. Vui lòng đăng nhập trước khi đồng bộ.');
-    }
-
-    const userId = session.user.id;
+    const userId = account.userId;
     const ledger = getSyncLedger();
     const dirty = getDirtyNovels();
     const tombstones = getTombstones();
@@ -1764,6 +1833,7 @@ export async function performSync(supabase, {
     }
 
     // LƯU SỔ ĐỒNG BỘ NGAY SAU GIAI ĐOẠN NHẸ
+    account.assertCurrent();
     saveSyncLedger(ledger);
     logSyncEvent({
       level: 'info',
@@ -1926,7 +1996,7 @@ export async function performSync(supabase, {
     const newlyPulledNovels = [];
 
     for (let i = 0; i < totalHeavy; i++) {
-      refreshSyncLock();
+      refreshSyncLock(account.scope);
       const item = heavyNovels[i];
       const taskStartTime = Date.now();
       const progressPct = totalHeavy === 0 ? 95 : 25 + Math.round(((i + 1) / totalHeavy) * 70);
@@ -1951,12 +2021,13 @@ export async function performSync(supabase, {
 
       try {
         if (item.type === 'pull_new') {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           onProgress({ stage: 'pulling_novel', novelTitle: isHidden ? `Truyện ẩn ${i + 1}/${totalHeavy}` : novelTitle, percent: progressPct, message: `Đang tải nội dung ${displayTitle} từ cloud...` });
           await pullNovelFromCloud(supabase, userId, item.cloudRow, ledger);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           pulledNovels++;
           newlyPulledNovels.push(item.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           logSyncEvent({
             level: 'info',
@@ -1972,11 +2043,11 @@ export async function performSync(supabase, {
         if (item.type === 'push_new') {
           onProgress({ stage: 'pushing_novel', novelTitle: isHidden ? `Truyện ẩn ${i + 1}/${totalHeavy}` : novelTitle, percent: progressPct, message: `Đang tải lên ${displayTitle} lên cloud...` });
           const novel = await getNovel(item.novelId);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const chapters = await getChapters(item.novelId);
           
           const { blob, ext, contentType } = await compressChapters(JSON.stringify(chapters));
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
 
           if (blob.size > MAX_FILE_SIZE) {
             const mbSize = (blob.size / (1024 * 1024)).toFixed(1);
@@ -1985,11 +2056,11 @@ export async function performSync(supabase, {
           }
 
           const contentPath = `${userId}/${item.novelId}${ext}`;
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const { error: uploadErr } = await supabase.storage
             .from(BUCKET_NAME)
             .upload(contentPath, blob, { upsert: true, contentType });
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
 
           if (uploadErr) {
             throw new Error(`Lỗi upload nội dung truyện: ${uploadErr.message}`);
@@ -2017,6 +2088,7 @@ export async function performSync(supabase, {
           recordContentPushed(ledger, item.novelId, nowTime);
           ledger.novels[item.novelId].lastSyncedMetaAt = item.localItem.updatedAt || nowTime;
           clearNovelDirty(item.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           pushedNovels++;
           logSyncEvent({
@@ -2032,27 +2104,28 @@ export async function performSync(supabase, {
         }
 
         if (item.type === 'pull_master') {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           onProgress({ stage: 'pulling_novel', novelTitle: isHidden ? `Truyện ẩn ${i + 1}/${totalHeavy}` : novelTitle, percent: progressPct, message: `Đang cập nhật nội dung ${displayTitle} từ cloud...` });
           const { data: blob, error: downloadErr } = await supabase.storage
             .from(BUCKET_NAME)
             .download(item.cloudRow.content_path);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           if (downloadErr) throw downloadErr;
 
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const chapters = await decompressChapters(blob, item.cloudRow.content_path);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           setSyncBypassDirty(true);
           try {
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
     await saveChaptersBulk(chapters, { skipDirty: true });
-    refreshSyncLock();
+    refreshSyncLock(account.scope);
           } finally {
             setSyncBypassDirty(false);
           }
           recordContentPulled(ledger, item.novelId, item.cloudRow.content_updated_at);
           clearNovelDirty(item.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           pulledNovels++;
           newlyPulledNovels.push(item.novelId);
@@ -2069,11 +2142,11 @@ export async function performSync(supabase, {
 
         if (item.type === 'push_master') {
           onProgress({ stage: 'pushing_novel', novelTitle: isHidden ? `Truyện ẩn ${i + 1}/${totalHeavy}` : novelTitle, percent: progressPct, message: `Đang ghi đè nội dung ${displayTitle} lên cloud...` });
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const chapters = await getChapters(item.novelId);
           
           const { blob, ext, contentType } = await compressChapters(JSON.stringify(chapters));
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
 
           if (blob.size > MAX_FILE_SIZE) {
             errors.push(`Truyện "${novelTitle}" vượt quá 45MB. Bỏ qua.`);
@@ -2095,6 +2168,7 @@ export async function performSync(supabase, {
 
           recordContentPushed(ledger, item.novelId, nowTime);
           clearNovelDirty(item.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           pushedNovels++;
           logSyncEvent({
@@ -2131,7 +2205,7 @@ export async function performSync(supabase, {
           }
 
           if (!choice || choice === 'merge') {
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
             const mergeResult = await mergeNovelWithCloud(supabase, userId, item.novelId, item.cloudRow, ledger);
             if (mergeResult.uploaded) {
               pushedNovels++;
@@ -2140,11 +2214,11 @@ export async function performSync(supabase, {
             }
             newlyPulledNovels.push(item.novelId);
           } else if (choice === 'local') {
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
           const chapters = await getChapters(item.novelId);
           
           const { blob, ext, contentType } = await compressChapters(JSON.stringify(chapters));
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
             const contentPath = `${userId}/${item.novelId}${ext}`;
             const { error: uploadErr } = await supabase.storage.from(BUCKET_NAME).upload(contentPath, blob, { upsert: true, contentType });
             if (uploadErr) throw new Error(`Lỗi upload giải quyết xung đột: ${uploadErr.message}`);
@@ -2163,6 +2237,7 @@ export async function performSync(supabase, {
               lastPushedContentAt: nowTime,
             };
             clearNovelDirty(item.novelId);
+            account.assertCurrent();
             saveSyncLedger(ledger);
             pushedNovels++;
             logSyncEvent({
@@ -2180,14 +2255,14 @@ export async function performSync(supabase, {
               .download(item.cloudRow.content_path);
             if (downloadErr) throw downloadErr;
 
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
           const chapters = await decompressChapters(blob, item.cloudRow.content_path);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
             setSyncBypassDirty(true);
             try {
-              refreshSyncLock();
+              refreshSyncLock(account.scope);
     await saveChaptersBulk(chapters, { skipDirty: true });
-    refreshSyncLock();
+    refreshSyncLock(account.scope);
             } finally {
               setSyncBypassDirty(false);
             }
@@ -2196,6 +2271,7 @@ export async function performSync(supabase, {
               lastPulledContentAt: item.cloudRow.content_updated_at || Date.now(),
             };
             clearNovelDirty(item.novelId);
+            account.assertCurrent();
             saveSyncLedger(ledger);
             pulledNovels++;
             newlyPulledNovels.push(item.novelId);
@@ -2212,11 +2288,11 @@ export async function performSync(supabase, {
         }
 
         if (item.type === 'push_dirty') {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const chapters = await getChapters(item.novelId);
           
           const { blob, ext, contentType } = await compressChapters(JSON.stringify(chapters));
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           if (blob.size > MAX_FILE_SIZE) {
             errors.push(`Truyện "${novelTitle}" vượt quá 45MB. Bỏ qua.`);
             continue;
@@ -2236,6 +2312,7 @@ export async function performSync(supabase, {
 
           recordContentPushed(ledger, item.novelId, nowTime);
           clearNovelDirty(item.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           pushedNovels++;
           logSyncEvent({
@@ -2251,26 +2328,27 @@ export async function performSync(supabase, {
         }
 
         if (item.type === 'pull_changed') {
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const { data: blob, error: downloadErr } = await supabase.storage
             .from(BUCKET_NAME)
             .download(item.cloudRow.content_path);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           if (downloadErr) throw downloadErr;
 
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           const chapters = await decompressChapters(blob, item.cloudRow.content_path);
-          refreshSyncLock();
+          refreshSyncLock(account.scope);
           setSyncBypassDirty(true);
           try {
-            refreshSyncLock();
+            refreshSyncLock(account.scope);
     await saveChaptersBulk(chapters, { skipDirty: true });
-    refreshSyncLock();
+    refreshSyncLock(account.scope);
           } finally {
             setSyncBypassDirty(false);
           }
           recordContentPulled(ledger, item.novelId, item.cloudRow.content_updated_at);
           clearNovelDirty(item.novelId);
+          account.assertCurrent();
           saveSyncLedger(ledger);
           pulledNovels++;
           newlyPulledNovels.push(item.novelId);
@@ -2288,7 +2366,7 @@ export async function performSync(supabase, {
         console.warn(`Lỗi khi xử lý truyện "${novelTitle}":`, err);
         errors.push(`Truyện "${novelTitle}": ${err.message || 'Lỗi không xác định'}`);
       } finally {
-        refreshSyncLock();
+        refreshSyncLock(account.scope);
       }
     }
 
@@ -2314,7 +2392,13 @@ export async function performSync(supabase, {
       count: heavyNovels.length,
     });
 
+    account.assertCurrent();
     // Lưu sổ đồng bộ hoàn tất: CHỈ ĐẶT lastSyncedAt KHI errors.length === 0
+    if (cultivationRes.conflict || (cultivationRes.skipped && getActiveProfile() === 'real')) {
+      errors.push(cultivationRes.conflict
+        ? 'Xung đột tu vi chưa được giải quyết. Bản tu vi trên máy vẫn được giữ.'
+        : 'Chưa thể xác nhận đồng bộ tu vi. Vui lòng thử lại.');
+    }
     const isAllSuccess = errors.length === 0;
     if (isAllSuccess) {
       ledger.lastSyncedAt = Date.now();
@@ -2339,6 +2423,7 @@ export async function performSync(supabase, {
         ms: Date.now() - syncStartTime,
       });
     }
+    account.assertCurrent();
     saveSyncLedger(ledger);
 
     // Phát tín hiệu Realtime nếu có dữ liệu vừa được đẩy lên cloud
@@ -2367,6 +2452,7 @@ export async function performSync(supabase, {
 
     return {
       success: isAllSuccess,
+      cultivationConflict: Boolean(cultivationRes.conflict),
       pushedNovels,
       pulledNovels,
       progressPushed,
@@ -2380,6 +2466,6 @@ export async function performSync(supabase, {
       lastSyncedAt: ledger.lastSyncedAt || 0,
     };
   } finally {
-    releaseSyncLock();
+    releaseSyncLock(account.scope);
   }
 }

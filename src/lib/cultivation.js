@@ -1,3 +1,4 @@
+import { scopedSyncKey } from './sync/syncAccount.js';
 /**
  * Hệ thống Tu Vi, Chiến Lực & Thất Thập Nhị Huyền Môn Mệnh Đăng (72 Mệnh Đăng) – Thiên Cơ Lâu
  *
@@ -42,9 +43,9 @@ export function setActiveProfile(profile) {
 export function getCultivationKey(type = 'state', profile = getActiveProfile()) {
   const isSandbox = profile === 'sandbox';
   if (type === 'pending_seconds') {
-    return isSandbox ? 'cultivation_pending_seconds__sandbox' : 'cultivation_pending_seconds';
+    return isSandbox ? 'cultivation_pending_seconds__sandbox' : scopedSyncKey('cultivation_pending_seconds');
   }
-  return isSandbox ? 'tcl_cultivation_state_v3__sandbox' : 'tcl_cultivation_state_v3';
+  return isSandbox ? 'tcl_cultivation_state_v3__sandbox' : scopedSyncKey('tcl_cultivation_state_v3');
 }
 
 export const MIN_EXP_PER_CYCLE = 50; // Random từ 50 đến 100 Tu Vi mỗi chu kỳ 60s

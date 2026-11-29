@@ -1,3 +1,4 @@
+import { scopedSyncKey } from './syncAccount.js';
 import { logSyncEvent } from './syncLog.js';
 /**
  * Quản lý sổ đồng bộ (Ledger), cờ bẩn (Dirty flags) và bia mộ (Tombstones) cho local-first sync
@@ -35,7 +36,7 @@ export function getDeviceId() {
 
 export function getSyncLedger() {
   try {
-    const raw = localStorage.getItem(LEDGER_KEY);
+    const raw = localStorage.getItem(scopedSyncKey(LEDGER_KEY));
     const ledger = raw ? JSON.parse(raw) : { novels: {}, cultivation: { lastSyncedRev: 0, lastSyncedLocalSeq: 0, lastCloudUpdatedAt: 0 } };
     if (!ledger.cultivation) {
       ledger.cultivation = { lastSyncedRev: 0, lastSyncedLocalSeq: 0, lastCloudUpdatedAt: 0 };
@@ -50,9 +51,11 @@ export function getSyncLedger() {
 
 export function saveSyncLedger(ledger) {
   try {
-    localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger));
+    localStorage.setItem(scopedSyncKey(LEDGER_KEY), JSON.stringify(ledger));
+    return true;
   } catch (e) {
     console.warn('Lỗi khi lưu tcl_sync_ledger:', e);
+    return false;
   }
 }
 
@@ -213,47 +216,47 @@ export function removeTombstone(novelId) {
 
 export const SYNC_LOCK_KEY = 'tcl_sync_lock_ts';
 
-export function acquireSyncLock() {
+export function acquireSyncLock(scope) {
   try {
-    const lockRaw = localStorage.getItem(SYNC_LOCK_KEY);
+    const lockRaw = localStorage.getItem(scopedSyncKey(SYNC_LOCK_KEY, scope));
     const lockTs = parseInt(lockRaw || '0', 10);
     const now = Date.now();
     if (lockTs > 0 && now - lockTs < 120000) {
       return false;
     }
-    localStorage.setItem(SYNC_LOCK_KEY, String(now));
+    localStorage.setItem(scopedSyncKey(SYNC_LOCK_KEY, scope), String(now));
     return true;
   } catch {
     return true;
   }
 }
 
-export function refreshSyncLock() {
+export function refreshSyncLock(scope) {
   const now = Date.now();
   try {
-    localStorage.setItem(SYNC_LOCK_KEY, String(now));
+    localStorage.setItem(scopedSyncKey(SYNC_LOCK_KEY, scope), String(now));
   } catch {}
   try {
-    const raw = localStorage.getItem('tcl_sync_status');
+    const raw = localStorage.getItem(scopedSyncKey('tcl_sync_status', scope));
     if (raw) {
       const s = JSON.parse(raw);
       if (s.state === 'syncing') {
         s.heartbeatAt = now;
-        localStorage.setItem('tcl_sync_status', JSON.stringify(s));
+        localStorage.setItem(scopedSyncKey('tcl_sync_status', scope), JSON.stringify(s));
       }
     }
   } catch {}
 }
 
-export function releaseSyncLock() {
+export function releaseSyncLock(scope) {
   try {
-    localStorage.removeItem(SYNC_LOCK_KEY);
+    localStorage.removeItem(scopedSyncKey(SYNC_LOCK_KEY, scope));
   } catch {}
 }
 
 export function getCultivationConflictState() {
   try {
-    const raw = localStorage.getItem(CULTIVATION_CONFLICT_KEY);
+    const raw = localStorage.getItem(scopedSyncKey(CULTIVATION_CONFLICT_KEY));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -263,9 +266,9 @@ export function getCultivationConflictState() {
 export function setCultivationConflictState(data) {
   try {
     if (data) {
-      localStorage.setItem(CULTIVATION_CONFLICT_KEY, JSON.stringify(data));
+      localStorage.setItem(scopedSyncKey(CULTIVATION_CONFLICT_KEY), JSON.stringify(data));
     } else {
-      localStorage.removeItem(CULTIVATION_CONFLICT_KEY);
+      localStorage.removeItem(scopedSyncKey(CULTIVATION_CONFLICT_KEY));
     }
   } catch (e) {
     console.warn('Lỗi lưu cultivation conflict state:', e);
@@ -274,13 +277,13 @@ export function setCultivationConflictState(data) {
 
 export function clearCultivationConflictState() {
   try {
-    localStorage.removeItem(CULTIVATION_CONFLICT_KEY);
+    localStorage.removeItem(scopedSyncKey(CULTIVATION_CONFLICT_KEY));
   } catch {}
 }
 
 export function getPendingCultivationRequest() {
   try {
-    const raw = localStorage.getItem(PENDING_CULTIVATION_REQUEST_KEY);
+    const raw = localStorage.getItem(scopedSyncKey(PENDING_CULTIVATION_REQUEST_KEY));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -290,18 +293,20 @@ export function getPendingCultivationRequest() {
 export function savePendingCultivationRequest(req) {
   try {
     if (req) {
-      localStorage.setItem(PENDING_CULTIVATION_REQUEST_KEY, JSON.stringify(req));
+      localStorage.setItem(scopedSyncKey(PENDING_CULTIVATION_REQUEST_KEY), JSON.stringify(req));
     } else {
-      localStorage.removeItem(PENDING_CULTIVATION_REQUEST_KEY);
+      localStorage.removeItem(scopedSyncKey(PENDING_CULTIVATION_REQUEST_KEY));
     }
+    return true;
   } catch (e) {
     console.warn('Lỗi lưu pending cultivation request:', e);
+    return false;
   }
 }
 
 export function clearPendingCultivationRequest() {
   try {
-    localStorage.removeItem(PENDING_CULTIVATION_REQUEST_KEY);
+    localStorage.removeItem(scopedSyncKey(PENDING_CULTIVATION_REQUEST_KEY));
   } catch {}
 }
 

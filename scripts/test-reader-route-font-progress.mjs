@@ -141,11 +141,14 @@ async function device(width, { font = 'serif', slowFont = 0, anchor = savedAncho
     localStorage.setItem('tcl_auto_sync', 'false');
     localStorage.setItem('tcl_realtime_enabled', 'false');
     if (hasCloud) {
-      localStorage.setItem('tcl_sync_ledger', JSON.stringify({
+      const scope = JSON.stringify(['https://reader-mock.invalid', 'reader-test-user']);
+      localStorage.setItem('tcl_sync_library_owner_v1', scope);
+      localStorage.setItem('tcl_sync_ledger::occ::' + encodeURIComponent(scope), JSON.stringify({
         novels: { review: { lastSyncedProgressAt: savedProgress.updatedAt } },
       }));
       localStorage.setItem('sb-reader-mock-auth-token', JSON.stringify({
-        access_token: 'reader-fake-token', refresh_token: 'reader-fake-refresh',
+        access_token: 'fixture.' + btoa(JSON.stringify({ sub: 'reader-test-user' })).replace(/=+$/, '') + '.sig',
+        refresh_token: 'reader-fake-refresh',
         expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: 'reader-test-user' },
       }));
     }
@@ -677,7 +680,46 @@ try {
     assert.deepEqual(await writes(page), [incoming]);
     await closeDevice(dev);
   }
-  console.log(`Reader route regression passed with outbound requests blocked (${devMode ? 'Vite dev / StrictMode' : 'production build'}).`);
+  {
+    const cloud = { row: {
+      user_id: 'reader-test-user', novel_id: 'review', data: savedProgress, updated_at: initialTime,
+    }, writes: [] };
+    const dev = await device(390, { cloud });
+    const { page } = dev;
+    await openReader(page);
+    await ready(page);
+    cloud.row.updated_at = initialTime + 5;
+    cloud.row.data = { ...savedProgress, charOffset: 615 };
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    cloud.holdRead = gate.promise;
+    cloud.onRead = started.resolve;
+    const pulling = page.evaluate(() => window.__TCL_TEST_HARNESS__.engine.pullNovelProgressNow('review'));
+    await started.promise;
+    await page.evaluate(() => {
+      const key = 'sb-reader-mock-auth-token';
+      const sessionA = JSON.parse(localStorage.getItem(key));
+      const access_token = 'fixture.' + btoa(JSON.stringify({ sub: 'reader-test-B' })).replace(/=+$/, '') + '.sig';
+      const sessionB = { ...sessionA, access_token, user: { id: 'reader-test-B' } };
+      const scopeB = JSON.stringify(['https://reader-mock.invalid', 'reader-test-B']);
+      localStorage.setItem('cultivation_pending_seconds::occ::' + encodeURIComponent(scopeB), '17');
+      localStorage.setItem(key, JSON.stringify(sessionB));
+      const channel = new BroadcastChannel(key);
+      channel.postMessage({ event: 'SIGNED_IN', session: sessionB });
+      channel.close();
+    });
+    await page.getByRole('heading', { name: 'Thư viện thuộc tài khoản khác' }).waitFor();
+    gate.resolve();
+    assert.equal((await pulling).updated, false, 'Old Reader pull must not apply after the auth transition');
+    assert.deepEqual(await progress(page), savedProgress);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: 'Thư viện thuộc tài khoản khác' }).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('cultivation_pending_seconds::occ::'
+      + encodeURIComponent(JSON.stringify(['https://reader-mock.invalid', 'reader-test-B'])))), '17');
+    assert.deepEqual(cloud.writes, []);
+    await closeDevice(dev);
+  }
+  console.log(`Reader route and auth transition passed with outbound requests blocked (${devMode ? 'Vite dev / StrictMode' : 'production build'}).`);
 } finally {
   await browser.close();
   await server?.close();
