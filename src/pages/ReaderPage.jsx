@@ -1,5 +1,5 @@
 import Icon, { GlyphIcon } from '../components/ui/Icon';
-import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { getNovel, getChapters, getChapter } from '../lib/db';
 import { getReadingProgress, saveReadingProgress } from '../lib/storage';
@@ -10,8 +10,7 @@ import {
   canWriteProgress,
   shouldWaitForInitialPull,
 } from '../lib/readerProgressGuard.js';
-import { useReadingSettings } from '../hooks/useReadingSettings';
-import { READING_THEMES, FONT_OPTIONS } from '../hooks/useReadingSettings';
+import { useReadingSettings, READING_THEMES, FONT_OPTIONS, READER_SERIF_STACK } from '../hooks/useReadingSettings';
 import { useCultivation } from '../hooks/useCultivation';
 import { getCultivationKey } from '../lib/cultivation';
 import { lazyWithRetry, prefetchLazyRoutes } from '../lib/lazyWithRetry';
@@ -33,7 +32,8 @@ import SelectionToolbar from '../components/reader/SelectionToolbar';
 import ChapterTextEditModal from '../components/reader/ChapterTextEditModal';
 import GlobalReplaceModal from '../components/reader/GlobalReplaceModal';
 import { countOccurrences, replaceOccurrences } from '../lib/textSearch';
-import { FontChangeCoordinator } from '../lib/readingAnchor.js';
+import { FontChangeCoordinator, getReadingAnchor } from '../lib/readingAnchor.js';
+import { trackReaderScroll } from '../lib/readerScrollIntent.js';
 import {
   expandSelectionToWordBoundaries,
   getPreciseSelectionSetting,
@@ -66,29 +66,33 @@ export default function ReaderPage() {
   const effectiveLocationKey = isInitialPassiveOpenRef.current ? 'default' : location.key;
   const { settings, updateSettings } = useReadingSettings();
 
+  const scrollIntentRef = useRef(null);
+  const pendingPositionRef = useRef(null);
+  const gestureRef = useRef(null);
+  const positionTimerRef = useRef(null);
+  const searchPositionTimerRef = useRef(null);
+  const pendingTypographyRef = useRef(null);
+  const visualAnchorRef = useRef(null);
+  const lastRecordedScrollRef = useRef({ scrollY: 0, percent: 0, paraIndex: 0 });
   const fontCoordinatorRef = useRef(null);
   if (!fontCoordinatorRef.current) {
     fontCoordinatorRef.current = new FontChangeCoordinator({
-      onRealigned: ({ targetY, paraIndex }) => {
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        const percent = maxScroll > 0 ? Math.max(0, Math.min(1, targetY / maxScroll)) : 0;
-        lastRecordedScrollRef.current = {
-          ...lastRecordedScrollRef.current,
-          percent,
-          scrollY: targetY,
-          paraIndex,
-        };
+      onRealigned: ({ targetY, sessionId, ...anchor }) => {
+        const scrollY = window.scrollY;
+        scrollIntentRef.current?.reset();
+        visualAnchorRef.current = { anchor, scrollY };
+        lastRecordedScrollRef.current = { ...anchor, scrollY };
       },
     });
   }
 
-  // Ghi nhận vị trí đọc chính xác trước khi font thay đổi để tránh reflow làm lệch mắt đọc
-  const handleUpdateSettings = useCallback((updates) => {
-    if (updates.fontFamily && updates.fontFamily !== settings.fontFamily) {
-      fontCoordinatorRef.current.prepare(document);
-    }
-    updateSettings(updates);
-  }, [settings.fontFamily, updateSettings]);
+  const cancelPositioning = useCallback((keepVisualAnchor = false) => {
+    clearTimeout(searchPositionTimerRef.current);
+    pendingTypographyRef.current = null;
+    if (!keepVisualAnchor) visualAnchorRef.current = null;
+    fontCoordinatorRef.current.cancel();
+  }, []);
+
   const { 
     gainReadingExp, 
     displayName, 
@@ -143,7 +147,9 @@ export default function ReaderPage() {
     };
   }, []);
   const historyStackRef = useRef([]);
-  const [pullProgressDone, setPullProgressDone] = useState(false);
+  const initialPullRef = useRef(null);
+  const [pulledNovelId, setPulledNovelId] = useState(null);
+  const pullProgressDone = pulledNovelId === activeNovelId;
   const [syncToast, setSyncToast] = useState(null);
   const lastUserInteractionTimeRef = useRef(0);
   const prevJumpPosRef = useRef(null);
@@ -152,7 +158,11 @@ export default function ReaderPage() {
   useEffect(() => {
     let active = true;
 
-    pullNovelProgressNow(activeNovelId)
+    // StrictMode replays the effect. Both setups must see the same pull result.
+    if (!initialPullRef.current || initialPullRef.current.novelId !== activeNovelId) {
+      initialPullRef.current = { novelId: activeNovelId, result: pullNovelProgressNow(activeNovelId) };
+    }
+    initialPullRef.current.result
       .then((res) => {
         if (!active) return;
         const currentLocKey = isInitialPassiveOpenRef.current ? 'default' : locationRef.current.key;
@@ -173,7 +183,7 @@ export default function ReaderPage() {
             scrollY: window.scrollY || 0,
           };
           prevJumpPosRef.current = curPos;
-          navigateRef.current(`/novel/${activeNovelId}/read/${cloudProg.chapterId}`, { replace: true });
+          navigateRef.current(`/novel/${activeNovelId}/read/${cloudProg.chapterId}`, { replace: true, state: { passiveReader: true } });
           setSyncToast({
             type: 'jumped',
             message: 'Đã nhảy tới vị trí mới nhất từ thiết bị khác',
@@ -192,7 +202,7 @@ export default function ReaderPage() {
         console.warn('Reader pull progress on mount error:', err);
       })
       .finally(() => {
-        if (active) setPullProgressDone(true);
+        if (active) setPulledNovelId(activeNovelId);
       });
 
     return () => {
@@ -215,53 +225,13 @@ export default function ReaderPage() {
     };
   }, []);
 
-  // Track user interaction (scroll, touch, keydown)
-  useEffect(() => {
-    const markInteraction = () => {
-      lastUserInteractionTimeRef.current = Date.now();
-    };
-    window.addEventListener('scroll', markInteraction, { passive: true });
-    window.addEventListener('touchstart', markInteraction, { passive: true });
-    window.addEventListener('keydown', markInteraction, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', markInteraction);
-      window.removeEventListener('touchstart', markInteraction);
-      window.removeEventListener('keydown', markInteraction);
-    };
-  }, []);
-
-  // Track real user engagement with the page (excluding programmatic scrollTo)
-  useEffect(() => {
-    const markEngaged = () => {
-      hasUserEngagedRef.current = true;
-    };
-    const handleScrollEngage = () => {
-      if (!isRestoringRef.current) {
-        hasUserEngagedRef.current = true;
-      }
-    };
-
-    window.addEventListener('touchstart', markEngaged, { passive: true });
-    window.addEventListener('pointerdown', markEngaged, { passive: true });
-    window.addEventListener('keydown', markEngaged, { passive: true });
-    window.addEventListener('wheel', markEngaged, { passive: true });
-    window.addEventListener('scroll', handleScrollEngage, { passive: true });
-
-    return () => {
-      window.removeEventListener('touchstart', markEngaged);
-      window.removeEventListener('pointerdown', markEngaged);
-      window.removeEventListener('keydown', markEngaged);
-      window.removeEventListener('wheel', markEngaged);
-      window.removeEventListener('scroll', handleScrollEngage);
-    };
-  }, []);
-
   // Tab switch to 'visible': check if cloud has newer progress for this novel
   useEffect(() => {
+    let active = true;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         pullNovelProgressNow(activeNovelId).then((res) => {
-          if (res?.updated && res?.data) {
+          if (active && res?.updated && res?.data) {
             const cloudProg = res.data;
             const now = Date.now();
             const recentlyInteracted = now - lastUserInteractionTimeRef.current < 5000;
@@ -275,10 +245,12 @@ export default function ReaderPage() {
             if (!recentlyInteracted) {
               prevJumpPosRef.current = curPos;
               if (cloudProg.chapterId && cloudProg.chapterId !== chapter?.id) {
-                navigate(`/novel/${activeNovelId}/read/${cloudProg.chapterId}`);
-              } else if (typeof cloudProg.paraIndex === 'number' && cloudProg.paraIndex >= 0) {
-                const el = document.getElementById(`para-${cloudProg.paraIndex}`);
-                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                navigate(`/novel/${activeNovelId}/read/${cloudProg.chapterId}`, { state: { passiveReader: true } });
+              } else if (scrollRef.current) {
+                scrollIntentRef.current?.reset();
+                cancelPositioning();
+                fontCoordinatorRef.current.prepare(document, { ...cloudProg, fromCloud: true });
+                fontCoordinatorRef.current.scheduleRealignments(document, scrollRef.current);
               }
               setSyncToast({
                 type: 'jumped',
@@ -297,8 +269,11 @@ export default function ReaderPage() {
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [activeNovelId, chapter?.id, navigate]);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [activeNovelId, chapterId, chapter?.id, navigate, cancelPositioning]);
 
   // Cultivation fast-forward toast listener from cloud (external devices)
   useEffect(() => {
@@ -384,9 +359,6 @@ export default function ReaderPage() {
     return () => { isMounted = false; };
   }, [chapterId, activeNovelId]);
 
-  const lastRecordedScrollRef = useRef({ scrollY: 0, percent: 0, paraIndex: 0 });
-  const isRestoringRef = useRef(true);
-
   const shouldWaitForPull = shouldWaitForInitialPull({
     locationKey: effectiveLocationKey,
     pullProgressDone,
@@ -400,224 +372,113 @@ export default function ReaderPage() {
     }
   }, []);
 
-  // Lưu vị trí đọc chính xác (đoạn văn, % và pixel scrollY)
+  const handleUpdateSettings = useCallback((updates) => {
+    const changesTypography = ['fontFamily', 'fontSize', 'lineHeight'].some(
+      key => updates[key] !== undefined && updates[key] !== settings[key],
+    );
+    if (changesTypography) {
+      scrollIntentRef.current?.reset();
+      const visual = visualAnchorRef.current;
+      const anchor = pendingTypographyRef.current?.anchor || fontCoordinatorRef.current.activeAnchor
+        || (visual && Math.abs(visual.scrollY - window.scrollY) <= 1 ? visual.anchor : getReadingAnchor(document));
+      cancelPositioning();
+      pendingTypographyRef.current = { anchor };
+    }
+    updateSettings(updates);
+  }, [settings, updateSettings, cancelPositioning]);
+
+  // Persist the position measured on native reader input, never the DOM at flush time.
   const saveCurrentPositionImmediate = useCallback(() => {
-    if (!chapter) return;
-    if (!canWriteProgress({
-      locationKey: effectiveLocationKey,
-      pullProgressDone,
-      hasEngaged: hasUserEngagedRef.current,
-    })) {
-      return;
-    }
-    const currentScrollY = window.scrollY;
-    // Nếu currentScrollY === 0 mà trước đó đã cuộn được (ví dụ unmount event), giữ vị trí trước đó
-    const effectiveScrollY = currentScrollY > 0 ? currentScrollY : lastRecordedScrollRef.current.scrollY;
+    clearTimeout(positionTimerRef.current);
+    positionTimerRef.current = null;
+    const pending = pendingPositionRef.current;
+    pendingPositionRef.current = null;
+    if (!pending) return false;
 
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    let currentParaIndex = lastRecordedScrollRef.current.paraIndex || 0;
-    const paraEls = document.querySelectorAll('[data-para-index]');
-    if (paraEls.length > 0) {
-      let found = false;
-      // 1. Tìm đoạn văn đang nằm ngay dưới thanh top bar (độ cao bar ~50-60px)
-      for (let i = 0; i < paraEls.length; i++) {
-        const rect = paraEls[i].getBoundingClientRect();
-        if (rect.bottom >= 60 && rect.top <= 140) {
-          currentParaIndex = i;
-          found = true;
-          break;
-        }
-      }
-      // 2. Dự phòng: tìm đoạn văn đầu tiên bắt đầu từ vị trí đọc trở xuống
-      if (!found) {
-        for (let i = 0; i < paraEls.length; i++) {
-          const rect = paraEls[i].getBoundingClientRect();
-          if (rect.top >= 60) {
-            currentParaIndex = Math.max(0, i - 1);
-            found = true;
-            break;
-          }
-        }
-      }
-      // 3. Chỉ cho phép chỉ định đoạn cuối cùng nếu người dùng thực sự đã cuộn đến sát đáy trang
-      if (!found && effectiveScrollY >= maxScroll - 60) {
-        currentParaIndex = paraEls.length - 1;
-      }
-    }
+    const { novelId, chapterId, anchor, gesture, updatedAt } = pending;
+    // A cloud pull or another tab may have supplied newer progress during the debounce.
+    if ((getReadingProgress(novelId).updatedAt || 0) !== gesture.updatedAt) return false;
 
-    const percent = maxScroll > 0 ? Math.max(0, Math.min(1, effectiveScrollY / maxScroll)) : (lastRecordedScrollRef.current.percent || 0);
-    const posData = {
-      percent,
-      scrollY: effectiveScrollY,
-      paraIndex: currentParaIndex,
-      time: Date.now()
-    };
-
-    lastRecordedScrollRef.current = posData;
-    localStorage.setItem(`scroll_pos_${activeNovelId}_${chapter.id}`, JSON.stringify(posData));
-    sessionStorage.setItem(`scroll_pos_${activeNovelId}_${chapter.id}`, JSON.stringify(posData));
-    saveReadingProgress(activeNovelId, {
-      chapterId: chapter.id,
-      scrollTop: effectiveScrollY,
-      percent,
-      paraIndex: currentParaIndex
-    });
+    const key = `scroll_pos_${novelId}_${chapterId}`;
+    const { scrollY, ...position } = anchor;
+    const savedPosition = JSON.stringify({ ...position, scrollY, time: updatedAt });
+    localStorage.setItem(key, savedPosition);
+    sessionStorage.setItem(key, savedPosition);
+    saveReadingProgress(novelId, { ...position, chapterId, scrollTop: scrollY, updatedAt });
+    gesture.updatedAt = updatedAt;
     notifyReadingProgressChanged();
-  }, [chapter, activeNovelId, location.key, pullProgressDone]);
+    return true;
+  }, []);
+
+  const saveAndFlushPosition = useCallback(() => {
+    if (saveCurrentPositionImmediate()) flushReadingProgress();
+  }, [saveCurrentPositionImmediate]);
 
   const handleAddChapter = useCallback(() => {
     if (chapter?.id) {
-      saveCurrentPositionImmediate();
-      if (canWriteProgress({
-        locationKey: effectiveLocationKey,
-        pullProgressDone,
-        hasEngaged: hasUserEngagedRef.current,
-      })) {
-        flushReadingProgress();
-      }
+      saveAndFlushPosition();
       navigate(`/novel/${activeNovelId}/add-chapter`, {
         state: { returnTo: `/novel/${activeNovelId}/read/${chapter.id}` }
       });
     } else {
       navigate(`/novel/${activeNovelId}/add-chapter`);
     }
-  }, [chapter?.id, saveCurrentPositionImmediate, effectiveLocationKey, pullProgressDone, navigate, activeNovelId]);
+  }, [chapter?.id, saveAndFlushPosition, navigate, activeNovelId]);
 
   const handleGoToCultivationFromReader = useCallback(() => {
     if (dismissPromptAllDaoAnhFull) dismissPromptAllDaoAnhFull();
-    saveCurrentPositionImmediate();
-    if (canWriteProgress({
-      locationKey: effectiveLocationKey,
-      pullProgressDone,
-      hasEngaged: hasUserEngagedRef.current,
-    })) {
-      flushReadingProgress();
-    }
+    saveAndFlushPosition();
     sessionStorage.setItem('from_reader', '1');
     sessionStorage.setItem('last_reading_url', window.location.hash ? window.location.hash.slice(1) : (window.location.pathname + window.location.search));
     navigate('/cultivation');
-  }, [dismissPromptAllDaoAnhFull, saveCurrentPositionImmediate, navigate, location.key, pullProgressDone]);
+  }, [dismissPromptAllDaoAnhFull, saveAndFlushPosition, navigate]);
 
-  // Khôi phục vị trí đọc chính xác (đoạn văn đang đọc dở hoặc %) khi vào lại chương
-  useEffect(() => {
-    if (!chapter || loading || shouldWaitForPull) return;
-
-    // Nếu vào từ thanh tìm kiếm có từ khoá thì cuộn đến từ khoá đầu tiên
-    if (searchKeyword) {
-      // Mở từ kết quả tìm kiếm: phải mở lại cờ lưu tiến độ (nếu không tiến độ sẽ bị đóng băng vĩnh viễn)
-      isRestoringRef.current = true;
-      const searchTimer = setTimeout(() => {
-        const mark = document.querySelector(`.${styles.readerMark}`);
-        if (mark) {
-          mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }, 150);
-      const searchDoneTimer = setTimeout(() => {
-        isRestoringRef.current = false;
-      }, 900);
-      return () => {
-        clearTimeout(searchTimer);
-        clearTimeout(searchDoneTimer);
-      };
-    }
-
-    isRestoringRef.current = true;
-
-    const tryRestore = () => {
-      const savedRaw = sessionStorage.getItem(`scroll_pos_${activeNovelId}_${chapter.id}`) ||
-                       localStorage.getItem(`scroll_pos_${activeNovelId}_${chapter.id}`);
-      if (!savedRaw) return;
-
-      try {
-        const { percent, scrollY, paraIndex, fromCloud } = JSON.parse(savedRaw);
-
-        // 1. Ưu tiên cuộn đến đúng đoạn văn (paragraph) đang đọc dở (chuẩn xác theo getBoundingClientRect)
-        if (typeof paraIndex === 'number' && paraIndex >= 0) {
-          const targetPara = document.getElementById(`para-${paraIndex}`);
-          if (targetPara) {
-            const rect = targetPara.getBoundingClientRect();
-            const targetY = Math.max(0, window.scrollY + rect.top - 70);
-            window.scrollTo({ top: targetY, behavior: 'instant' });
-            lastRecordedScrollRef.current = { percent: percent || 0, scrollY: targetY, paraIndex };
-            return;
-          }
-        }
-
-        // 2. Dự phòng theo % (ưu tiên hơn scrollY, KHÔNG dùng scrollY nếu từ Cloud do khác kích thước màn hình)
-        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-        if (maxScroll > 60) {
-          if (typeof percent === 'number' && percent > 0.005) {
-            const targetY = Math.min(percent * maxScroll, maxScroll);
-            window.scrollTo({ top: targetY, behavior: 'instant' });
-            lastRecordedScrollRef.current = { percent, scrollY: targetY, paraIndex: paraIndex || 0 };
-          } else if (!fromCloud && typeof scrollY === 'number' && scrollY > 20 && scrollY <= maxScroll) {
-            window.scrollTo({ top: scrollY, behavior: 'instant' });
-            lastRecordedScrollRef.current = { percent: percent || 0, scrollY, paraIndex: paraIndex || 0 };
-          }
-        }
-      } catch (e) {
-        console.warn('Lỗi khôi phục vị trí đọc:', e);
-      }
-    };
-
-    // Đa nhịp khôi phục theo chu kỳ render DOM và font chữ (không ngắt sớm để bảo đảm font reflow vẫn giữ đúng đoạn văn)
-    tryRestore();
-    const timer1 = setTimeout(tryRestore, 60);
-    const timer2 = setTimeout(tryRestore, 160);
-    const timer3 = setTimeout(tryRestore, 320);
-    const timer4 = setTimeout(tryRestore, 520);
-
-    // Mở lại cờ cho phép lưu cuộn sau khi hoàn tất khôi phục
-    const timerDone = setTimeout(() => {
-      isRestoringRef.current = false;
-    }, 700);
-
+  // A different route/content owns a different positioning session.
+  useLayoutEffect(() => {
     return () => {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
-      clearTimeout(timer4);
-      clearTimeout(timerDone);
+      scrollIntentRef.current?.reset();
+      cancelPositioning();
     };
-  }, [chapter?.id, loading, activeNovelId, searchKeyword, pullProgressDone]);
+  }, [activeNovelId, chapterId, chapter?.content, cancelPositioning]);
 
-  // Tái căn chỉnh vị trí đọc khi đổi font chữ để tránh reflow làm nhảy trang hoặc mất dấu
-  const prevFontFamilyRef = useRef(settings.fontFamily);
-  useEffect(() => {
-    if (prevFontFamilyRef.current === settings.fontFamily) return;
-    prevFontFamilyRef.current = settings.fontFamily;
-    if (!chapter) return;
-
+  useLayoutEffect(() => {
+    if (!chapter || String(chapter.id) !== chapterId || isContentLoading || !scrollRef.current) return;
+    const key = `scroll_pos_${activeNovelId}_${chapter.id}`;
+    const parsePosition = (store) => {
+      try { return JSON.parse(store.getItem(key)); } catch { return null; }
+    };
+    const local = parsePosition(localStorage);
+    const session = parsePosition(sessionStorage);
+    const cached = (local?.time || 0) >= (session?.time || 0) ? (local || session) : session;
+    const progress = getReadingProgress(activeNovelId);
+    const anchor = cached || (String(progress.chapterId) === chapterId
+      ? { ...progress, scrollY: progress.scrollTop, isAtTop: progress.isAtTop ?? (progress.scrollTop === 0 && !progress.percent) }
+      : null);
     const coordinator = fontCoordinatorRef.current;
-    // Nếu chưa prepare từ handleUpdateSettings cho lần đổi này, chuẩn bị ngay
-    if (!coordinator.activeAnchor || coordinator.scheduledSessionId === coordinator.currentSessionId) {
-      coordinator.prepare(document);
+    scrollIntentRef.current?.reset();
+
+    if (searchKeyword) {
+      searchPositionTimerRef.current = setTimeout(() => {
+        document.querySelector(`.${styles.readerMark}`)?.scrollIntoView({ behavior: 'instant', block: 'center' });
+        scrollIntentRef.current?.reset();
+        visualAnchorRef.current = { anchor: getReadingAnchor(document), scrollY: window.scrollY };
+      }, 150);
+      return () => clearTimeout(searchPositionTimerRef.current);
     }
+    coordinator.prepare(document, anchor || { paraIndex: 0, isAtTop: true });
+    const sessionId = coordinator.scheduleRealignments(document, scrollRef.current);
+    return () => coordinator.cancel(sessionId);
+  }, [activeNovelId, chapterId, chapter?.id, isContentLoading, searchKeyword]);
 
-    const sessionId = coordinator.scheduleRealignments(document);
-
-    return () => {
-      // Chỉ hủy đúng session mà chính effect này tạo/quản lý để không xóa nhầm anchor của lần đổi font kế tiếp
-      if (sessionId !== null) {
-        coordinator.cancel(sessionId);
-      }
-    };
-  }, [settings.fontFamily, chapter?.id]);
-
-  // Hủy các tác vụ khôi phục cũ khi chuyển chương hoặc khi unmount
-  const prevChapterIdRef = useRef(chapter?.id);
-  useEffect(() => {
-    if (prevChapterIdRef.current !== chapter?.id) {
-      prevChapterIdRef.current = chapter?.id;
-      fontCoordinatorRef.current.cancel();
-    }
-  }, [chapter?.id]);
-
-  useEffect(() => {
-    return () => {
-      fontCoordinatorRef.current.cancel();
-    };
-  }, []);
+  useLayoutEffect(() => {
+    const request = pendingTypographyRef.current;
+    if (!request || !scrollRef.current || isContentLoading) return;
+    pendingTypographyRef.current = null;
+    const coordinator = fontCoordinatorRef.current;
+    coordinator.prepare(document, request.anchor);
+    const sessionId = coordinator.scheduleRealignments(document, scrollRef.current);
+    return () => coordinator.cancel(sessionId);
+  }, [settings.fontFamily, settings.fontSize, settings.lineHeight, isContentLoading]);
 
   // Chu kỳ ngộ đạo 60s lặp lại liên tục (cứ 60s tăng tu vi âm thầm & bắt đầu vòng mới)
   const [cycleSeconds, setCycleSeconds] = useState(() => { const saved = localStorage.getItem(getCultivationKey('pending_seconds')); return saved && !isNaN(parseInt(saved, 10)) ? parseInt(saved, 10) : 0; });
@@ -627,29 +488,16 @@ export default function ReaderPage() {
     localStorage.setItem(getCultivationKey('pending_seconds'), cycleSeconds.toString());
   }, [cycleSeconds]);
 
-  // Reset timer on chapter change & save reading progress (KHÔNG đè scrollTop = 0 lên vị trí đang đọc)
+  // Record an explicit chapter navigation. Cloud jumps and passive opens preserve the pulled timestamp.
   useEffect(() => {
-    // setCycleSeconds(0); // Không reset khi chuyển chương để cộng dồn
-    if (!canWriteProgress({
-      locationKey: effectiveLocationKey,
-      pullProgressDone,
-      hasEngaged: hasUserEngagedRef.current,
-    })) {
-      return;
-    }
-    if (chapter) {
-      const existing = getReadingProgress(activeNovelId);
-      if (existing?.chapterId !== chapter.id) {
-        saveReadingProgress(activeNovelId, {
-          chapterId: chapter.id,
-          scrollTop: 0,
-          percent: 0,
-          paraIndex: 0
-        });
-        flushReadingProgress();
-      }
-    }
-  }, [chapter?.id, activeNovelId, location.key, pullProgressDone]);
+    if (isContentLoading || !chapter || String(chapter.id) !== chapterId
+      || effectiveLocationKey === 'default' || location.state?.passiveReader) return;
+    if (!canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })) return;
+    if (getReadingProgress(activeNovelId).chapterId === chapter.id) return;
+    const { scrollY, ...position } = getReadingAnchor(document);
+    saveReadingProgress(activeNovelId, { ...position, chapterId: chapter.id, scrollTop: scrollY });
+    flushReadingProgress();
+  }, [chapter?.id, chapterId, isContentLoading, activeNovelId, effectiveLocationKey, pullProgressDone, location.state?.passiveReader]);
 
   // Bộ đếm ngộ đạo thực tế (mỗi giây tăng 1s, đủ 60s tự động cộng tu vi và rơi cơ duyên)
   useEffect(() => {
@@ -686,62 +534,91 @@ export default function ReaderPage() {
     return () => clearInterval(interval);
   }, [chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp]);
 
-  // Lưu lại vị trí cuộn (% đọc & đoạn văn đang đọc) real-time khi người đọc lướt trang
-  useEffect(() => {
-    if (!chapter || loading || shouldWaitForPull) return;
+  useLayoutEffect(() => {
+    if (!chapter || String(chapter.id) !== chapterId || isContentLoading) return;
 
-    let throttleTimer = null;
-    const handleScroll = () => {
-      const currentY = window.scrollY;
-      setBarVisible(currentY < lastScrollY.current || currentY < 80);
-      lastScrollY.current = currentY;
-
-      // Không ghi đè nếu trang đang trong giai đoạn khôi phục vị trí lúc đầu
-      if (isRestoringRef.current) return;
-
-      if (currentY > 0) {
-        lastRecordedScrollRef.current.scrollY = currentY;
-      }
-      fontCoordinatorRef.current?.handleUserScroll(currentY);
-
-      // Ẩn thanh công cụ bôi đen khi người dùng cuộn trang
+    const handleVisualScroll = () => {
+      const y = window.scrollY;
+      setBarVisible(y < lastScrollY.current || y < 80);
+      lastScrollY.current = y;
       setSelectionData(prev => (prev ? null : prev));
-
-      if (!throttleTimer) {
-        throttleTimer = setTimeout(() => {
-          saveCurrentPositionImmediate();
-          throttleTimer = null;
-        }, 180);
-      }
     };
-
-    const handleBeforeUnload = () => {
-      saveCurrentPositionImmediate();
-      if (canWriteProgress({
-        locationKey: effectiveLocationKey,
-        pullProgressDone,
-        hasEngaged: hasUserEngagedRef.current,
-      })) {
-        flushReadingProgress();
-      }
+    const intent = trackReaderScroll(window, {
+      onIntent: () => {
+        hasUserEngagedRef.current = true;
+        lastUserInteractionTimeRef.current = Date.now();
+        gestureRef.current = { updatedAt: getReadingProgress(activeNovelId).updatedAt || 0 };
+        cancelPositioning(true);
+      },
+      onScroll: () => {
+        lastUserInteractionTimeRef.current = Date.now();
+        const anchor = getReadingAnchor(document);
+        lastRecordedScrollRef.current = anchor;
+        visualAnchorRef.current = { anchor, scrollY: anchor.scrollY };
+        const gesture = gestureRef.current;
+        if (!canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })
+          || !gesture || (getReadingProgress(activeNovelId).updatedAt || 0) !== gesture.updatedAt) return;
+        pendingPositionRef.current = {
+          novelId: activeNovelId, chapterId: chapter.id, anchor, gesture,
+          updatedAt: Math.max(Date.now(), gesture.updatedAt + 1),
+        };
+        if (positionTimerRef.current === null) {
+          positionTimerRef.current = setTimeout(saveCurrentPositionImmediate, 180);
+        }
+      },
+    });
+    scrollIntentRef.current = intent;
+    window.addEventListener('scroll', handleVisualScroll, { passive: true });
+    const realignAfterLayout = () => {
+      const coordinator = fontCoordinatorRef.current;
+      const visual = visualAnchorRef.current;
+      if (coordinator.activeAnchor || !visual) return;
+      intent.reset();
+      coordinator.prepare(document, visual.anchor);
+      const sessionId = coordinator.currentSessionId;
+      coordinator.realign(document, sessionId);
+      coordinator.cancel(sessionId);
     };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    const onFontsLoaded = (event) => {
+      if (!scrollRef.current) return;
+      const families = getComputedStyle(scrollRef.current).fontFamily.split(',').map(name => name.replace(/['"]/g, '').trim());
+      if (event.fontfaces.some(face => families.includes(face.family.replace(/['"]/g, '')))) realignAfterLayout();
+    };
+    // Responsive styles and typography transitions can settle after window.resize.
+    const content = scrollRef.current;
+    let contentWidth = content.clientWidth;
+    let contentHeight = content.clientHeight;
+    const contentObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = content;
+      if (clientWidth === contentWidth && clientHeight === contentHeight) return;
+      contentWidth = clientWidth;
+      contentHeight = clientHeight;
+      realignAfterLayout();
+    });
+    contentObserver?.observe(content);
+    window.addEventListener('resize', realignAfterLayout);
+    document.fonts?.addEventListener('loadingdone', onFontsLoaded);
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') saveAndFlushPosition();
+    };
+    // Capture before App's global pagehide/visibility flush handlers.
+    document.addEventListener('visibilitychange', onHidden, true);
+    window.addEventListener('pagehide', saveAndFlushPosition, true);
+    window.addEventListener('beforeunload', saveAndFlushPosition, true);
 
     return () => {
-      window.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      if (throttleTimer) clearTimeout(throttleTimer);
-      if (canWriteProgress({
-        locationKey: effectiveLocationKey,
-        pullProgressDone,
-        hasEngaged: hasUserEngagedRef.current,
-      })) {
-        flushReadingProgress();
-      }
+      intent.dispose();
+      scrollIntentRef.current = null;
+      window.removeEventListener('scroll', handleVisualScroll);
+      window.removeEventListener('resize', realignAfterLayout);
+      contentObserver?.disconnect();
+      document.fonts?.removeEventListener('loadingdone', onFontsLoaded);
+      document.removeEventListener('visibilitychange', onHidden, true);
+      window.removeEventListener('pagehide', saveAndFlushPosition, true);
+      window.removeEventListener('beforeunload', saveAndFlushPosition, true);
+      saveAndFlushPosition();
     };
-  }, [chapter?.id, loading, activeNovelId, saveCurrentPositionImmediate, shouldWaitForPull, location.key, pullProgressDone]);
+  }, [chapter?.id, chapterId, isContentLoading, activeNovelId, effectiveLocationKey, pullProgressDone, cancelPositioning, saveCurrentPositionImmediate, saveAndFlushPosition]);
 
   // Hoàn tác thay đổi vừa thực hiện
   const handleUndo = useCallback(async () => {
@@ -1080,18 +957,11 @@ export default function ReaderPage() {
     if (ch) {
       isInitialPassiveOpenRef.current = false;
       hasUserEngagedRef.current = true;
-      saveCurrentPositionImmediate();
-      if (canWriteProgress({
-        locationKey: effectiveLocationKey,
-        pullProgressDone,
-        hasEngaged: hasUserEngagedRef.current,
-      })) {
-        flushReadingProgress();
-      }
+      saveAndFlushPosition();
       const queryStr = searchKeyword ? `?q=${encodeURIComponent(searchKeyword)}` : '';
       navigate(`/novel/${activeNovelId}/read/${ch.id}${queryStr}`);
     }
-  }, [navigate, activeNovelId, searchKeyword, saveCurrentPositionImmediate, location.key, pullProgressDone]);
+  }, [navigate, activeNovelId, searchKeyword, saveAndFlushPosition]);
 
   const clearHighlight = () => {
     const next = new URLSearchParams(searchParams);
@@ -1100,7 +970,7 @@ export default function ReaderPage() {
   };
 
   const theme = READING_THEMES[settings.theme] || READING_THEMES.dark;
-  const fontCss = FONT_OPTIONS.find(f => f.id === settings.fontFamily)?.css || "'Noto Serif', serif";
+  const fontCss = FONT_OPTIONS.find(f => f.id === settings.fontFamily)?.css || READER_SERIF_STACK;
 
   // Split content into paragraphs
   const paragraphs = chapter?.content
@@ -1120,10 +990,7 @@ export default function ReaderPage() {
             type="button"
             className={styles.topBtn}
             onClick={() => {
-              saveCurrentPositionImmediate();
-              if (canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })) {
-                flushReadingProgress();
-              }
+              saveAndFlushPosition();
               navigate(`/novel/${activeNovelId}`);
             }}
             title="Quay lại truyện"
@@ -1172,10 +1039,7 @@ export default function ReaderPage() {
                 onMouseEnter={() => prefetchLazyRoutes([() => import('../components/cultivation/CultivationModal')])}
                 onTouchStart={() => prefetchLazyRoutes([() => import('../components/cultivation/CultivationModal')])}
                 onClick={() => {
-                  saveCurrentPositionImmediate();
-                  if (canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })) {
-                    flushReadingProgress();
-                  }
+                  saveAndFlushPosition();
                   sessionStorage.setItem('from_reader', '1');
                   sessionStorage.setItem('last_reading_url', window.location.hash ? window.location.hash.slice(1) : (window.location.pathname + window.location.search));
                   clearUnreadDrops();
@@ -1220,7 +1084,10 @@ export default function ReaderPage() {
             <button
               type="button"
               className={styles.topBtn}
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => {
+                scrollIntentRef.current?.reset();
+                setSettingsOpen(true);
+              }}
               title="Tuỳ chỉnh cài đặt đọc"
               aria-label="Cài đặt đọc"
             >
@@ -1287,10 +1154,7 @@ export default function ReaderPage() {
               <button
                 className="btn-gold"
                 onClick={() => {
-                  saveCurrentPositionImmediate();
-                  if (canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })) {
-                    flushReadingProgress();
-                  }
+                  saveAndFlushPosition();
                   sessionStorage.setItem('from_reader', '1');
                   sessionStorage.setItem('last_reading_url', window.location.hash ? window.location.hash.slice(1) : (window.location.pathname + window.location.search));
                   setDroppedLamp(null);
@@ -1465,10 +1329,7 @@ export default function ReaderPage() {
         onSelectChapter={(ch) => {
           isInitialPassiveOpenRef.current = false;
           hasUserEngagedRef.current = true;
-          saveCurrentPositionImmediate();
-          if (canWriteProgress({ locationKey: effectiveLocationKey, pullProgressDone, hasEngaged: hasUserEngagedRef.current })) {
-            flushReadingProgress();
-          }
+          saveAndFlushPosition();
           navigate(`/novel/${activeNovelId}/read/${ch.id}`);
         }}
       />
@@ -1476,7 +1337,10 @@ export default function ReaderPage() {
       {/* Reading settings */}
       <ReadingSettings
         isOpen={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          scrollIntentRef.current?.reset();
+          setSettingsOpen(false);
+        }}
         settings={settings}
         onUpdate={handleUpdateSettings}
       />
@@ -1629,7 +1493,8 @@ export default function ReaderPage() {
                   if (prev.chapterId && prev.chapterId !== chapter?.id) {
                     navigate(`/novel/${activeNovelId}/read/${prev.chapterId}`);
                   } else {
-                    window.scrollTo({ top: prev.scrollY, behavior: 'smooth' });
+                    scrollIntentRef.current?.start(Math.sign(prev.scrollY - window.scrollY));
+                    window.scrollTo({ top: prev.scrollY, behavior: 'instant' });
                   }
                 }
                 setSyncToast(null);
@@ -1654,10 +1519,12 @@ export default function ReaderPage() {
                 hasUserEngagedRef.current = true;
                 const target = syncToast.targetProgress;
                 if (target.chapterId && target.chapterId !== chapter?.id) {
-                  navigate(`/novel/${activeNovelId}/read/${target.chapterId}`);
-                } else if (typeof target.paraIndex === 'number' && target.paraIndex >= 0) {
-                  const el = document.getElementById(`para-${target.paraIndex}`);
-                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  navigate(`/novel/${activeNovelId}/read/${target.chapterId}`, { state: { passiveReader: true } });
+                } else if (scrollRef.current) {
+                  scrollIntentRef.current?.reset();
+                  cancelPositioning();
+                  fontCoordinatorRef.current.prepare(document, { ...target, fromCloud: true });
+                  fontCoordinatorRef.current.scheduleRealignments(document, scrollRef.current);
                 }
                 setSyncToast(null);
               }}
@@ -1691,7 +1558,7 @@ export default function ReaderPage() {
       )}
 
       {/* Scroll to top FAB */}
-      <ScrollToTop />
+      <ScrollToTop onScrollStart={() => scrollIntentRef.current?.start(-1)} />
     </div>
   );
 }

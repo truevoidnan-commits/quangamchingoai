@@ -1,239 +1,181 @@
-/**
- * Reading Position Anchor & Font Reflow Realignment Engine
- * Guarantees that changing font families (or font sizes) does not shift
- * or reset the reader's active reading paragraph.
- */
+/** A text anchor uses a UTF-16 offset in the rendered paragraph, including marked text. */
+const READING_LINE = 70;
+const EDGE_TOLERANCE = 2;
+const FONT_WAIT_LIMIT_MS = 8000;
 
-const READING_LINE_OFFSET = 70; // 70px below viewport top (under top bar)
+export function getScrollLimit(doc) {
+  const height = (doc.scrollingElement || doc.documentElement)?.scrollHeight;
+  return Number.isFinite(height) ? Math.max(0, height - (doc.defaultView?.innerHeight ?? 0)) : Infinity;
+}
 
-/**
- * Capture the paragraph currently in the reader's viewport focal area
- * along with its exact relative offset from the reading line.
- * Must be called BEFORE or at the start of a reflow.
- */
-export function getReadingAnchor(doc = typeof document !== 'undefined' ? document : null) {
-  if (!doc) return { paraIndex: 0, offsetY: 0, scrollY: 0 };
-
-  const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-  const currentScrollY = win ? win.scrollY : 0;
-  const innerHeight = win ? win.innerHeight : 800;
-  const scrollHeight = doc.documentElement ? doc.documentElement.scrollHeight : 1000;
-  const maxScroll = Math.max(1, scrollHeight - innerHeight);
-
-  const paraEls = doc.querySelectorAll('[data-para-index]');
-  if (!paraEls || paraEls.length === 0) {
-    return { paraIndex: 0, offsetY: 0, scrollY: currentScrollY };
+function textRects(doc, paragraph) {
+  if (!doc.createTreeWalker || !doc.createRange) return null;
+  const walker = doc.createTreeWalker(paragraph, 4); // SHOW_TEXT
+  const nodes = [];
+  let length = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.length) continue;
+    nodes.push({ node, start: length });
+    length += node.length;
   }
-
-  // 1. Check if user is scrolled to the very bottom of the chapter
-  if (currentScrollY >= maxScroll - 60) {
-    const lastIdx = paraEls.length - 1;
-    const lastRect = paraEls[lastIdx].getBoundingClientRect();
-    return {
-      paraIndex: lastIdx,
-      offsetY: READING_LINE_OFFSET - lastRect.top,
-      scrollY: currentScrollY,
-      isNearBottom: true,
-    };
-  }
-
-  // 2. Primary: Find paragraph crossing or resting at reading line (top 60px..140px)
-  for (let i = 0; i < paraEls.length; i++) {
-    const rect = paraEls[i].getBoundingClientRect();
-    if (rect.bottom >= 60 && rect.top <= 140) {
-      return {
-        paraIndex: i,
-        offsetY: READING_LINE_OFFSET - rect.top,
-        scrollY: currentScrollY,
-      };
-    }
-  }
-
-  // 3. Fallback: First paragraph starting below 60px
-  for (let i = 0; i < paraEls.length; i++) {
-    const rect = paraEls[i].getBoundingClientRect();
-    if (rect.top >= 60) {
-      const idx = Math.max(0, i - 1);
-      const prevRect = paraEls[idx].getBoundingClientRect();
-      return {
-        paraIndex: idx,
-        offsetY: READING_LINE_OFFSET - prevRect.top,
-        scrollY: currentScrollY,
-      };
-    }
-  }
-
+  const range = doc.createRange();
   return {
-    paraIndex: 0,
-    offsetY: 0,
-    scrollY: currentScrollY,
+    length,
+    at(offset) {
+      if (offset < 0 || offset >= length) return null;
+      let indexOfNode = nodes.length - 1;
+      while (nodes[indexOfNode].start > offset) indexOfNode--;
+      const entry = nodes[indexOfNode];
+      const index = offset - entry.start;
+      // Keep a surrogate pair together when measuring a glyph.
+      const start = index > 0 && /[\uDC00-\uDFFF]/.test(entry.node.data[index]) ? index - 1 : index;
+      const size = entry.node.data.codePointAt(start) > 0xffff ? 2 : 1;
+      range.setStart(entry.node, start);
+      range.setEnd(entry.node, start + size);
+      const rect = range.getBoundingClientRect();
+      return rect.height > 0 ? rect : null;
+    },
   };
 }
 
-/**
- * Calculate the target scrollY needed to align an anchor paragraph
- * exactly back to its pre-reflow focal position.
- */
-export function calculateTargetScrollY(rectTop, currentScrollY, offsetY = 0, lineOffset = READING_LINE_OFFSET) {
-  // rectTop is paragraph's current viewport top
-  // target paragraph top should be: lineOffset - offsetY
-  // delta to scroll = rectTop - (lineOffset - offsetY)
+export function getReadingAnchor(doc = typeof document === 'undefined' ? null : document) {
+  const scrollY = Math.max(0, doc?.defaultView?.scrollY ?? 0);
+  const fallback = { paraIndex: 0, offsetY: 0, scrollY };
+  const paragraphs = doc?.querySelectorAll('[data-para-index]');
+  if (!paragraphs?.length) return fallback;
+
+  const max = getScrollLimit(doc);
+  const isAtTop = scrollY <= EDGE_TOLERANCE;
+  const isNearBottom = !isAtTop && scrollY >= max - EDGE_TOLERANCE;
+  let first = 0;
+  let last = paragraphs.length - 1;
+  while (first < last) {
+    const middle = Math.floor((first + last) / 2);
+    if (paragraphs[middle].getBoundingClientRect().bottom < READING_LINE) first = middle + 1;
+    else last = middle;
+  }
+  const index = isNearBottom ? paragraphs.length - 1 : first;
+  const paragraph = paragraphs[index];
+  const anchor = {
+    paraIndex: Number(paragraph.dataset?.paraIndex ?? index),
+    offsetY: READING_LINE - paragraph.getBoundingClientRect().top,
+    percent: max > 0 && Number.isFinite(max) ? Math.min(1, Math.max(0, scrollY / max)) : 0,
+    scrollY,
+    isAtTop,
+    isNearBottom,
+  };
+  if (isAtTop || isNearBottom) return anchor;
+
+  const text = textRects(doc, paragraph);
+  if (!text?.length) return anchor;
+  // Find the first glyph on the visual line that reaches the reading line.
+  let left = 0;
+  let right = text.length - 1;
+  while (left < right) {
+    const middle = Math.floor((left + right) / 2);
+    const rect = text.at(middle);
+    if (!rect) return anchor;
+    if (rect.bottom <= READING_LINE) left = middle + 1;
+    else right = middle;
+  }
+  const rect = text.at(left);
+  if (rect) {
+    anchor.charOffset = left;
+    anchor.textOffsetY = READING_LINE - rect.top;
+  }
+  return anchor;
+}
+
+export function calculateTargetScrollY(rectTop, currentScrollY, offsetY = 0, lineOffset = READING_LINE) {
   return Math.max(0, Math.round(currentScrollY + rectTop - (lineOffset - offsetY)));
 }
 
-/**
- * Restores the window scroll position to match the captured reading anchor.
- * Returns the restored target scrollY, or null if target element not found.
- */
-export function restoreReadingAnchor(anchor, doc = typeof document !== 'undefined' ? document : null) {
-  if (!anchor || typeof anchor.paraIndex !== 'number' || !doc) return null;
+export function restoreReadingAnchor(anchor, doc = typeof document === 'undefined' ? null : document) {
+  if (!anchor || !doc) return null;
+  const win = doc.defaultView;
+  if (!win) return null;
+  const max = getScrollLimit(doc);
+  const paragraph = doc.getElementById(`para-${anchor.paraIndex}`);
+  let targetY;
+  if (anchor.isAtTop) targetY = 0;
+  else if (anchor.isNearBottom && Number.isFinite(max)) targetY = max;
+  else if (paragraph) {
+    const textRect = Number.isInteger(anchor.charOffset) && textRects(doc, paragraph)?.at(anchor.charOffset);
+    targetY = textRect
+      ? calculateTargetScrollY(textRect.top, win.scrollY, anchor.textOffsetY)
+      : calculateTargetScrollY(paragraph.getBoundingClientRect().top, win.scrollY, anchor.fromCloud ? 0 : anchor.offsetY);
+  } else if (anchor.percent > 0 && Number.isFinite(max)) targetY = anchor.percent * max;
+  else if (!anchor.fromCloud && Number.isFinite(anchor.scrollY) && doc.querySelector?.('[data-para-index]')) targetY = anchor.scrollY;
+  else return null;
 
-  const targetPara = doc.getElementById(`para-${anchor.paraIndex}`);
-  if (!targetPara) return null;
-
-  const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-  const currentScrollY = win ? win.scrollY : 0;
-  const rect = targetPara.getBoundingClientRect();
-  const targetY = calculateTargetScrollY(rect.top, currentScrollY, anchor.offsetY);
-
-  if (win && typeof win.scrollTo === 'function') {
+  targetY = Math.min(max, Math.max(0, targetY));
+  if (win.scrollTo && Math.abs(win.scrollY - targetY) > 0.5) {
     win.scrollTo({ top: targetY, behavior: 'instant' });
   }
-
   return targetY;
 }
 
-/**
- * Coordinator class managing font reflow sessions.
- * Handles:
- * - Pre-change anchor capture
- * - Canceling stale realignment on rapid font changes or chapter switch
- * - User active scroll detection (avoids forcing scroll if user deliberately scrolls during font load)
- * - Safe font-ready and multi-pass timer realignments
- */
 export class FontChangeCoordinator {
   constructor({ onRealigned, onSessionEnd } = {}) {
     this.currentSessionId = 0;
     this.scheduledSessionId = null;
     this.activeAnchor = null;
-    this.userHasScrolled = false;
     this.lastTargetY = null;
-    this.timers = [];
     this.onRealigned = onRealigned;
     this.onSessionEnd = onSessionEnd;
   }
 
-  _clearTimers() {
-    for (const t of this.timers) {
-      clearTimeout(t);
-    }
-    this.timers = [];
+  prepare(doc = document, anchor = getReadingAnchor(doc)) {
+    this.cancel();
+    this.activeAnchor = anchor;
+    return anchor;
   }
 
-  /**
-   * Must be called right before applying font update.
-   * Invalidates any previous session timers/promises and captures pre-reflow anchor.
-   */
-  prepare(doc = typeof document !== 'undefined' ? document : null) {
-    this._clearTimers();
-    this.currentSessionId++;
-    this.scheduledSessionId = null;
-    this.userHasScrolled = false;
-    this.lastTargetY = null;
-    this.activeAnchor = getReadingAnchor(doc);
-    return this.activeAnchor;
-  }
-
-  /**
-   * Signal user engagement/scroll. If user deliberately scrolls, abort realignment
-   */
-  handleUserScroll(newScrollY) {
-    if (!this.activeAnchor) return;
-    // If scroll moved significantly away from last restored target (> 45px), user actively scrolled
-    if (this.lastTargetY !== null && Math.abs(newScrollY - this.lastTargetY) > 45) {
-      this.userHasScrolled = true;
-      this.cancel();
-    }
-  }
-
-  /**
-   * Execute realignment for the active session
-   */
-  realign(doc = typeof document !== 'undefined' ? document : null, expectedSessionId = null) {
-    if (!this.activeAnchor || this.userHasScrolled) return null;
-    if (expectedSessionId !== null && expectedSessionId !== this.currentSessionId) return null;
-
+  realign(doc = document, sessionId = this.currentSessionId) {
+    if (!this.activeAnchor || sessionId !== this.currentSessionId) return null;
     const targetY = restoreReadingAnchor(this.activeAnchor, doc);
     if (targetY !== null) {
       this.lastTargetY = targetY;
-      if (typeof this.onRealigned === 'function') {
-        this.onRealigned({
-          targetY,
-          paraIndex: this.activeAnchor.paraIndex,
-          offsetY: this.activeAnchor.offsetY,
-          sessionId: this.currentSessionId,
-        });
-      }
+      this.onRealigned?.({ ...this.activeAnchor, targetY, sessionId });
     }
     return targetY;
   }
 
-  /**
-   * Schedule multi-pass realignment and bind to document.fonts.ready.
-   * Returns the sessionId bound to this scheduling pass.
-   */
-  scheduleRealignments(doc = typeof document !== 'undefined' ? document : null) {
-    if (!this.activeAnchor || this.userHasScrolled) return null;
-
-    this._clearTimers();
+  scheduleRealignments(doc = document, content = null) {
+    if (!this.activeAnchor) return null;
     const sessionId = this.currentSessionId;
+    if (this.scheduledSessionId === sessionId) return sessionId;
     this.scheduledSessionId = sessionId;
-
-    const runIfCurrent = () => {
-      if (this.currentSessionId === sessionId && !this.userHasScrolled && this.activeAnchor) {
-        return this.realign(doc, sessionId);
-      }
-      return null;
+    const realign = () => this.realign(doc, sessionId);
+    const finish = () => {
+      if (sessionId !== this.currentSessionId) return;
+      realign();
+      this.cancel(sessionId);
+      this.onSessionEnd?.();
     };
 
-    // Immediate pass
-    runIfCurrent();
-
-    // Bind to fonts.ready promise (guarded by sessionId so stale promises cannot interfere)
-    if (doc?.fonts?.ready) {
-      doc.fonts.ready.then(() => {
-        runIfCurrent();
-      }).catch(() => {});
+    realign(); // Measure the committed layout before reading fonts.ready.
+    const ResizeObserver = doc.defaultView?.ResizeObserver;
+    if (content && ResizeObserver) {
+      this.observer = new ResizeObserver(realign);
+      this.observer.observe(content);
     }
-
-    // Fallback timer passes for slow network or variable font reflows
-    const delays = [60, 160, 320, 500];
-    for (const delay of delays) {
-      const timer = setTimeout(() => {
-        runIfCurrent();
-        if (delay === delays[delays.length - 1] && this.currentSessionId === sessionId) {
-          if (typeof this.onSessionEnd === 'function') {
-            this.onSessionEnd();
-          }
-        }
-      }, delay);
-      this.timers.push(timer);
-    }
-
+    this.deadline = setTimeout(finish, FONT_WAIT_LIMIT_MS);
+    Promise.resolve(doc.fonts?.ready).then(finish, finish);
     return sessionId;
   }
 
-  /**
-   * Cancel pending realignment timers and invalidate session.
-   * When sessionId is provided (e.g. React effect cleanup), ONLY cancels if that
-   * sessionId is still the current active session — so stale cleanups never wipe
-   * out a newer font change's pre-reflow anchor.
-   */
-  cancel(sessionId = null) {
-    if (sessionId !== null && sessionId !== undefined && sessionId !== this.currentSessionId) {
-      return false;
-    }
-    this._clearTimers();
+  // Called by Reader on scroll input. Scroll events themselves have no provenance.
+  handleUserScroll() {
+    this.cancel();
+  }
+
+  cancel(sessionId = this.currentSessionId) {
+    if (sessionId !== this.currentSessionId) return false;
+    clearTimeout(this.deadline);
+    this.observer?.disconnect();
+    this.deadline = null;
+    this.observer = null;
     this.currentSessionId++;
     this.scheduledSessionId = null;
     this.activeAnchor = null;

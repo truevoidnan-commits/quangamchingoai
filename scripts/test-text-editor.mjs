@@ -27,6 +27,7 @@ import {
   restoreReadingAnchor,
   FontChangeCoordinator,
 } from '../src/lib/readingAnchor.js';
+import { trackReaderScroll } from '../src/lib/readerScrollIntent.js';
 
 // -------------------------------------------------------------
 // 1. Mock In-Memory Databases for Main DB and Snapshot DB
@@ -934,7 +935,7 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
 
   test('Font asset files (WOFF2, TTF) and OFL licenses are present on disk', () => {
     const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-    
+
     // Literata assets
     const litWoff2Vi = path.join(projectRoot, 'src/assets/fonts/literata/literata-v40-vietnamese.woff2');
     const litWoff2Lat = path.join(projectRoot, 'src/assets/fonts/literata/literata-v40-latin.woff2');
@@ -1054,6 +1055,46 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
   });
 
   describe('ReadingAnchor & FontChangeCoordinator', () => {
+    test('scroll intent tolerates a stale scrollend and follows touch inertia only until the gesture ends', () => {
+      const listeners = new Map();
+      const win = {
+        scrollY: 100,
+        innerHeight: 800,
+        document: { scrollingElement: { scrollHeight: 4000 } },
+        setTimeout,
+        clearTimeout,
+        addEventListener: (type, listener) => listeners.set(type, listener),
+        removeEventListener: type => listeners.delete(type),
+      };
+      win.document.defaultView = win;
+      const captured = [];
+      const tracker = trackReaderScroll(win, { onIntent() {}, onScroll: () => captured.push(win.scrollY) });
+      const send = (type, event = {}) => listeners.get(type)({ ...event, isTrusted: true });
+      const scroll = (y) => {
+        win.scrollY = y;
+        send('scroll');
+      };
+      try {
+        send('keydown', { key: 'ArrowDown' });
+        send('scrollend');
+        scroll(140);
+        send('scrollend');
+
+        send('touchstart', { touches: [{ clientX: 50, clientY: 400 }] });
+        send('touchmove', { touches: [{ clientX: 50, clientY: 320 }] });
+        scroll(220);
+        send('touchend');
+        scroll(270);
+        scroll(290);
+        send('scrollend');
+        scroll(550);
+        assert.deepEqual(captured, [140, 220, 270, 290]);
+      } finally {
+        tracker.dispose();
+      }
+      assert.equal(listeners.size, 0);
+    });
+
     test('calculateTargetScrollY calculates precise offsets and clamps to 0', () => {
       // Current scroll: 600. Paragraph top: 70. Desired offset: 0 -> target: 600
       assert.equal(calculateTargetScrollY(70, 600, 0, 70), 600);
@@ -1098,9 +1139,9 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
       assert.equal(anchor.paraIndex, 2, 'Must locate paragraph 2 crossing focal line');
       assert.equal(anchor.scrollY, 450);
 
-      // 3. User scrolled near bottom (scrollY >= maxScroll - 60)
+      // 3. User reached the actual bottom of a scrollable chapter.
       const nearBottomDoc = {
-        defaultView: { scrollY: 2150, innerHeight: 800 },
+        defaultView: { scrollY: 2199, innerHeight: 800 },
         documentElement: { scrollHeight: 3000 }, // maxScroll = 2200
         querySelectorAll: (selector) => {
           if (selector === '[data-para-index]') return mockElements;
@@ -1110,6 +1151,8 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
       const bottomAnchor = getReadingAnchor(nearBottomDoc);
       assert.equal(bottomAnchor.paraIndex, 4, 'Must anchor to last paragraph at bottom');
       assert.equal(bottomAnchor.isNearBottom, true);
+      nearBottomDoc.defaultView.scrollY = 2150;
+      assert.equal(getReadingAnchor(nearBottomDoc).isNearBottom, false, '50px of remaining reading must not snap to the bottom');
     });
 
     test('restoreReadingAnchor updates window.scrollTo with instant behavior', () => {
@@ -1191,9 +1234,8 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
       assert.equal(realignedEvents.length, 1);
       assert.equal(realignedEvents[0].targetY, 520);
 
-      // 3. User actively scrolls away (> 45px delta from lastTargetY=520)
-      coordinator.handleUserScroll(650); // scrolled 110px down
-      assert.equal(coordinator.userHasScrolled, true);
+      // 3. Reader reports actual scroll input, which cancels the session.
+      coordinator.handleUserScroll();
       assert.equal(coordinator.activeAnchor, null);
 
       // Further realignment calls must be rejected
@@ -1206,7 +1248,7 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
       const session2 = coordinator.prepare(mockDoc);
       const id2 = coordinator.currentSessionId;
       assert.ok(id2 > id1, 'Session ID must increment');
-      assert.equal(coordinator.timers.length, 0, 'Previous timers cleared on prepare');
+      assert.equal(coordinator.deadline, null, 'Previous deadline cleared on prepare');
 
       // 5. Explicit cancellation (e.g. Chapter change or unmount)
       coordinator.cancel();
@@ -1321,11 +1363,11 @@ describe('Reader Fonts & Compact Minimal Editor Toast', () => {
       assert.equal(realignedLog[realignedLog.length - 1].sessionId, sessionId2);
       assert.equal(para12Top, 52, 'Current session 2 fonts.ready restores para 12 to exact 52px');
 
-      // 5. Matching cleanup cancel(sessionId2) on chapter switch or unmount cancels cleanly
+      // 5. The resolved session has already cleaned itself up.
       const canceledCurrent = coordinator.cancel(sessionId2);
-      assert.equal(canceledCurrent, true, 'Matching sessionId cleanup cancels active session');
+      assert.equal(canceledCurrent, false, 'Cleanup has no effect on an already finished session');
       assert.equal(coordinator.activeAnchor, null);
-      assert.equal(coordinator.timers.length, 0);
+      assert.equal(coordinator.deadline, null);
     });
   });
 });

@@ -270,7 +270,7 @@ class MockSupabaseClient {
             for (const [k, r] of rows) {
               table.set(k, { ...r, ...builder.pendingUpdate });
             }
-            return resolve({ data: builder.pendingUpdate, error: null });
+            return resolve({ data: rows.map(([, row]) => ({ ...row, ...builder.pendingUpdate })), error: null });
           }
           const selectedColsList = builder.selectCols && builder.selectCols !== '*'
             ? builder.selectCols.split(',').map(c => c.trim())

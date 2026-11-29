@@ -8,8 +8,8 @@ import assert from 'assert';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const distDir = path.resolve(__dirname, '../dist');
-const outDir = path.resolve(__dirname, '../docs/ui-redesign/reader-mobile-fixes');
+const distDir = path.resolve(process.env.READER_TEST_DIST || path.resolve(__dirname, '../dist'));
+const outDir = process.env.ARTIFACT_DIR || path.resolve(__dirname, '../docs/ui-redesign/reader-mobile-fixes');
 const artifactDir = process.env.ARTIFACT_DIR || path.resolve(
   process.env.USERPROFILE || 'C:/Users/ADMIN',
   '.gemini/antigravity/brain/04a8635f-ab90-4862-af83-b6463b1f6a83'
@@ -170,7 +170,7 @@ async function run() {
   const server = await startServer();
   console.log(`Server listening on ${BASE_URL}`);
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
   let hasErrors = false;
 
   try {
@@ -185,6 +185,10 @@ async function run() {
       deviceScaleFactor: 2,
     });
     const pageA = await ctxA.newPage();
+    await pageA.addInitScript(() => {
+      window.__SUPABASE_URL__ = 'https://reader-mock.invalid';
+      window.__SUPABASE_ANON_KEY__ = 'reader-test-public-key';
+    });
 
     // Mock supabase requests to hang for 6s and abort, forcing pullNovelProgressNow to timeout after ~2.5s
     await pageA.route(
@@ -203,7 +207,7 @@ async function run() {
     // Mock valid auth session in localStorage
     await pageA.evaluate(() => {
       localStorage.setItem(
-        'sb-vmzgjlooapqskcmkerdz-auth-token',
+        'sb-reader-mock-auth-token',
         JSON.stringify({
           access_token: 'fake.mock.access_token',
           refresh_token: 'fake.mock.refresh_token',
@@ -378,12 +382,16 @@ async function run() {
     const pageC = await ctxC.newPage();
     const cdpC = await ctxC.newCDPSession(pageC);
 
+    // Each browser context has its own IndexedDB.
+    await pageC.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
+    await seedData(pageC, 'test-novel-toc', 40);
     const readerUrlC = `${BASE_URL}/#/novel/test-novel-toc/read/test-novel-toc-ch-1?q=Thi%C3%AAn`;
     await pageC.goto(readerUrlC, { waitUntil: 'domcontentloaded' });
     await pageC.waitForSelector('#para-1', { timeout: 10000 });
 
-    // Wait 1.8s for search highlight scrolling and isRestoringRef.current = false (900ms timer)
-    await pageC.waitForTimeout(1800);
+    // Search's own scroll must not save progress before the gesture.
+    await pageC.waitForTimeout(350);
+    assert.equal(await pageC.evaluate(() => localStorage.getItem('tcl_progress_test-novel-toc')), null);
 
     const getProgressC = async () => {
       return pageC.evaluate(() => {
