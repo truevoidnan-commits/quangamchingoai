@@ -358,15 +358,21 @@ export async function syncReadingSettings(supabase, userId, options = {}) {
 /**
  * Ghi tiến độ nhận từ Cloud vào cả tcl_progress_<id> và scroll_pos_<novelId>_<chapterId>
  */
-export function applyCloudReadingProgress(novelId, cloudData, cloudUpdatedAt = Date.now()) {
+export function applyCloudReadingProgress(novelId, cloudData, cloudUpdatedAt) {
   if (!novelId || !cloudData) return;
-  saveReadingProgress(novelId, cloudData);
+  const updatedAt = cloudUpdatedAt || cloudData.updatedAt || Date.now();
+  saveReadingProgress(novelId, { ...cloudData, updatedAt });
   if (cloudData.chapterId) {
     const posData = {
       percent: typeof cloudData.percent === 'number' ? cloudData.percent : 0,
-      paraIndex: typeof cloudData.paraIndex === 'number' ? cloudData.paraIndex : 0,
+      paraIndex: typeof cloudData.paraIndex === 'number' ? cloudData.paraIndex : undefined,
+      charOffset: cloudData.charOffset,
+      textOffsetY: cloudData.textOffsetY,
+      offsetY: cloudData.offsetY,
+      isAtTop: cloudData.isAtTop,
+      isNearBottom: cloudData.isNearBottom,
       scrollY: typeof cloudData.scrollTop === 'number' ? cloudData.scrollTop : 0,
-      time: cloudUpdatedAt || cloudData.updatedAt || Date.now(),
+      time: updatedAt,
       fromCloud: true,
     };
     try {
@@ -394,11 +400,8 @@ export async function pullNovelProgressNow(novelId, customSupabase = null) {
   if (getActiveProfile() !== 'real') return { updated: false, reason: 'sandbox_profile' };
 
   const userId = session.user.id;
-  const localProg = getReadingProgress(novelId);
-  const localUpdatedAt = localProg?.updatedAt || 0;
-
+  let timeoutHandle;
   try {
-    let timeoutHandle;
     const fetchPromise = client
       .from('progress')
       .select('data, updated_at')
@@ -411,8 +414,9 @@ export async function pullNovelProgressNow(novelId, customSupabase = null) {
     });
 
     const res = await Promise.race([fetchPromise, timeoutPromise]);
-    if (timeoutHandle) clearTimeout(timeoutHandle);
     const { data: cloudRow, error: fetchErr } = res || {};
+    const localProg = getReadingProgress(novelId);
+    const localUpdatedAt = localProg?.updatedAt || 0;
 
     if (fetchErr || !cloudRow) {
       return { updated: false, data: localProg };
@@ -426,8 +430,27 @@ export async function pullNovelProgressNow(novelId, customSupabase = null) {
 
     return { updated: false, data: localProg };
   } catch (err) {
-    return { updated: false, data: localProg, error: err.message };
+    return { updated: false, data: getReadingProgress(novelId), error: err.message };
+  } finally {
+    clearTimeout(timeoutHandle);
   }
+}
+
+export async function pushReadingProgressIfNewer(client, userId, novelId, progress) {
+  const row = { user_id: userId, novel_id: novelId, data: progress, updated_at: progress.updatedAt };
+  const { data, error } = await client.from('progress')
+    .update({ data: row.data, updated_at: row.updated_at })
+    .eq('user_id', userId)
+    .eq('novel_id', novelId)
+    .lt('updated_at', row.updated_at)
+    .select('novel_id');
+  if (error) throw error;
+  if (data?.length) return true;
+
+  const { error: insertError } = await client.from('progress').insert(row);
+  if (!insertError) return true;
+  if (String(insertError.code) === '23505' || /23505|duplicate key|unique constraint/i.test(insertError.message)) return false;
+  throw insertError;
 }
 
 export async function syncReadingProgress(supabase, userId, activeNovelIds = [], options = {}) {
@@ -490,29 +513,17 @@ export async function syncReadingProgress(supabase, userId, activeNovelIds = [],
 
     // 2. Chế độ thường:
     // Nếu cloud chưa có dòng progress cho truyện đó mà local có chapterId thì luôn đẩy lên, không phụ thuộc vào so sánh thời gian.
-    if (!cloudItem && localProg?.chapterId) {
-      const { error: upsertErr } = await supabase.from('progress').upsert({
-        user_id: userId,
-        novel_id: novelId,
-        data: localProg,
-        updated_at: localUpdatedAt || Date.now(),
-      }, { onConflict: 'user_id,novel_id' });
-      if (upsertErr) throw new Error(`Lỗi lưu tiến độ truyện "${novelId}": ${upsertErr.message}`);
-      progressPushed++;
-    } else if (cloudItem && cloudUpdatedAt > localUpdatedAt) {
+    if (cloudItem && cloudUpdatedAt > localUpdatedAt) {
       if (cloudItem.data) {
         applyCloudReadingProgress(novelId, cloudItem.data, cloudUpdatedAt);
         progressPulled++;
       }
-    } else if (localProg?.chapterId && localUpdatedAt > cloudUpdatedAt) {
-      const { error: upsertErr } = await supabase.from('progress').upsert({
-        user_id: userId,
-        novel_id: novelId,
-        data: localProg,
-        updated_at: localUpdatedAt,
-      }, { onConflict: 'user_id,novel_id' });
-      if (upsertErr) throw new Error(`Lỗi lưu tiến độ truyện "${novelId}": ${upsertErr.message}`);
-      progressPushed++;
+    } else if (localProg?.chapterId && (!cloudItem || localUpdatedAt > cloudUpdatedAt)) {
+      try {
+        if (await pushReadingProgressIfNewer(supabase, userId, novelId, localProg)) progressPushed++;
+      } catch (error) {
+        throw new Error(`Lỗi lưu tiến độ truyện "${novelId}": ${error.message}`);
+      }
     }
   }
 

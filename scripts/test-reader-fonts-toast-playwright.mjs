@@ -43,6 +43,7 @@ const testHtml = `<!DOCTYPE html>
     import ReactDOM from 'react-dom/client';
     import { FONT_OPTIONS } from '/src/hooks/useReadingSettings.js';
     import { FontChangeCoordinator, getReadingAnchor, restoreReadingAnchor } from '/src/lib/readingAnchor.js';
+    import { trackReaderScroll } from '/src/lib/readerScrollIntent.js';
     import selectionStyles from '/src/components/reader/SelectionEditor.module.css';
     import readingStyles from '/src/components/reader/ReadingSettings.module.css';
     import Icon from '/src/components/ui/Icon.jsx';
@@ -118,11 +119,11 @@ const testHtml = `<!DOCTYPE html>
 
       // User scroll detection
       useEffect(() => {
-        const onScroll = () => {
-          fontCoordinatorRef.current.handleUserScroll(window.scrollY);
-        };
-        window.addEventListener('scroll', onScroll, { passive: true });
-        return () => window.removeEventListener('scroll', onScroll);
+        const intent = trackReaderScroll(window, {
+          onIntent: () => fontCoordinatorRef.current.handleUserScroll(),
+          onScroll: () => {},
+        });
+        return () => intent.dispose();
       }, []);
 
       window.__APP_COORDINATOR = fontCoordinatorRef.current;
@@ -257,9 +258,10 @@ await devServer.listen();
 const serverUrl = devServer.resolvedUrls.local[0];
 console.log('⚡ Vite dev server listening at:', serverUrl);
 
-const browser = await chromium.launch({ headless: true });
+let browser;
 
 try {
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
   // -------------------------------------------------------------
   // TEST A: Desktop Viewport (1280x800) — Font Switching & Middle-Chapter Reflow
   // -------------------------------------------------------------
@@ -380,10 +382,10 @@ try {
   await desktopPage.waitForTimeout(100);
   const afterChapterSwitchState = await desktopPage.evaluate(() => ({
     activeAnchor: window.__APP_COORDINATOR.activeAnchor,
-    timersCount: window.__APP_COORDINATOR.timers.length,
+    deadline: window.__APP_COORDINATOR.deadline,
   }));
   assert.equal(afterChapterSwitchState.activeAnchor, null, 'Chapter switch must clear activeAnchor');
-  assert.equal(afterChapterSwitchState.timersCount, 0, 'Chapter switch must clear pending timers');
+  assert.equal(afterChapterSwitchState.deadline, null, 'Chapter switch must clear the deadline');
 
   // 5. Test Editor Toast Presentation on Desktop
   console.log('  Testing Editor Toast presentation on Desktop...');
@@ -465,7 +467,10 @@ try {
   // Trigger font switch
   await mobilePage.locator('#btn-font-patrick-hand').click();
   // User deliberately scrolls down by 300px immediately
-  await mobilePage.evaluate(() => window.scrollBy({ top: 300, behavior: 'instant' }));
+  const beforeUserY = await mobilePage.evaluate(() => window.scrollY);
+  await mobilePage.mouse.move(190, 680);
+  await mobilePage.mouse.wheel(0, 300);
+  await mobilePage.waitForFunction(before => window.scrollY > before, beforeUserY);
   const userMovedY = await mobilePage.evaluate(() => window.scrollY);
   // Wait past all realignment timer windows
   await mobilePage.waitForTimeout(600);
@@ -564,6 +569,6 @@ try {
   if (fs.existsSync(tempHtmlPath)) {
     try { fs.unlinkSync(tempHtmlPath); } catch {}
   }
-  await browser.close();
+  await browser?.close();
   await devServer.close();
 }

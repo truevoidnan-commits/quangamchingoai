@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const distDir = path.resolve(__dirname, '../dist');
+const distDir = path.resolve(process.env.READER_TEST_DIST || path.resolve(__dirname, '../dist'));
 
 const PORT = 4195;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -41,7 +41,7 @@ function startServer() {
 async function runTest() {
   console.log('Testing ReaderPage top bar, progress ring, navigation, and 6 themes...');
   const server = await startServer();
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
   const page = await browser.newPage();
 
   // Navigate to root to seed novel & chapter

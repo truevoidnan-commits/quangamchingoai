@@ -300,6 +300,8 @@ class MockSupabaseOCCEngine {
         return builder;
       },
       update: () => builder,
+      lt: () => builder,
+      insert: async () => ({ error: null }),
       then: (resolve) => {
         if (tableName === 'novels') {
           return resolve({ data: [], error: null });

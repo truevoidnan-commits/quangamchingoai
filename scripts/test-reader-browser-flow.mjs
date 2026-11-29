@@ -20,7 +20,7 @@ const { chromium } = require('playwright');
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
-const distDir = path.join(rootDir, 'dist');
+const distDir = path.resolve(process.env.READER_TEST_DIST || path.join(rootDir, 'dist'));
 const artifactsDir = path.join(rootDir, 'artifacts/reader_guard');
 
 if (!fs.existsSync(artifactsDir)) {
@@ -93,10 +93,12 @@ async function setupStaticRoute(page) {
 function createInitScript(initialLocalUpdatedAt = 1000) {
   return `
     window.__tcl_progressWrites = [];
+    window.__SUPABASE_URL__ = 'https://reader-mock.invalid';
+    window.__SUPABASE_ANON_KEY__ = 'reader-test-public-key';
     const _origSetItem = localStorage.setItem.bind(localStorage);
 
     _origSetItem('cultivation_active_profile', 'real');
-    _origSetItem('sb-vmzgjlooapqskcmkerdz-auth-token', JSON.stringify({
+    _origSetItem('sb-reader-mock-auth-token', JSON.stringify({
       access_token: 'mock-access-token-123',
       refresh_token: 'mock-refresh-token-123',
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -170,7 +172,7 @@ async function seedIndexedDB(context) {
             id: 'ch' + i,
             novelId: 'novel_test',
             title: 'Chương ' + i + ': ' + (i === 3 ? 'Bí Mật Khởi Đầu (Cũ)' : (i === 36 ? 'Đại Đạo Quy Nhất (Cloud Mới Nhất)' : 'Hành Trình Tu Tiên')),
-            content: 'Đây là nội dung của chương ' + i + '.\n\nTrời đất bao la, tiên ma tương tranh vạn cổ.\n\nĐạo hữu vững tâm ngộ đạo.',
+            content: ('Đây là nội dung của chương ' + i + '.\n\nTrời đất bao la, tiên ma tương tranh vạn cổ.\n\nĐạo hữu vững tâm ngộ đạo.\n\n').repeat(24),
             order: i - 1,
             isExtra: false,
           });
@@ -216,7 +218,7 @@ async function setupSupabaseRoutes(page, progressHandler) {
 // TEST SUITE
 // ==========================================
 async function runAllTests() {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
   console.log(`✓ Đã khởi động Chromium (${browser.version()})`);
 
   try {
@@ -284,10 +286,9 @@ async function runAllTests() {
       console.log(`✓ Đã chụp ảnh màn hình 2: ${shot2Path}`);
 
       // 5. Thao tác cuộn chủ động ở chương 3
-      await page.evaluate(() => {
-        window.scrollTo(0, 180);
-        window.dispatchEvent(new Event('scroll'));
-      });
+      await page.locator('#para-0').waitFor();
+      await page.mouse.move(650, 400);
+      await page.mouse.wheel(0, 180);
       await page.waitForTimeout(400);
 
       const afterWrites = await page.evaluate(() => window.__tcl_progressWrites || []);
@@ -358,11 +359,10 @@ async function runAllTests() {
       console.log('✓ 0 lần ghi tiến độ trước khi cuộn');
 
       // 4. Cuộn trang -> bây giờ mới ghi
-      await page.evaluate(() => {
-        window.scrollTo(0, 150);
-        window.dispatchEvent(new Event('scroll'));
-      });
-      await page.waitForTimeout(400);
+      await page.locator('#para-0').waitFor();
+      await page.bringToFront();
+      await page.keyboard.press('PageDown');
+      await page.waitForFunction(() => window.__tcl_progressWrites.length > 0);
 
       const writesAfter = await page.evaluate(() => window.__tcl_progressWrites || []);
       if (writesAfter.length === 0) {

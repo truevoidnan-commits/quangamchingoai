@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import styles from './ScrollToTop.module.css';
 
-export default function ScrollToTop() {
+export default function ScrollToTop({ onScrollStart } = {}) {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -20,6 +20,7 @@ export default function ScrollToTop() {
   }, []);
 
   const handleClick = () => {
+    onScrollStart?.();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
