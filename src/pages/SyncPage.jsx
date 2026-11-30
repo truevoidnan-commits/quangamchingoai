@@ -1,6 +1,8 @@
-import { claimSyncLibrary, getSyncAccount, getSyncAccountVersion, getSyncLibraryState } from '../lib/sync/syncAccount.js';
+import { claimSyncLibrary, getSyncAccount, getSyncAccountVersion, getSyncLibraryState, subscribeSyncLibrary } from '../lib/sync/syncAccount.js';
+import { getLegacyCultivationReview } from '../lib/sync/legacyCultivation.js';
+import { recoverLegacyCultivation } from '../lib/sync/syncEngine.js';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { PageShell, Card, Button } from '../components/ui/FormKit';
 import { supabase } from '../lib/supabaseClient.js';
@@ -39,6 +41,9 @@ export default function SyncPage() {
   const [syncProgress, setSyncProgress] = useState(null);
   const [syncResult, setSyncResult] = useState(null);
   const [syncError, setSyncError] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const libraryLinked = useSyncExternalStore(subscribeSyncLibrary, getSyncLibraryState) === 'linked';
+  const legacy = getLegacyCultivationReview();
   const [lastSyncedAt, setLastSyncedAt] = useState(getSyncLedger()?.lastSyncedAt || 0);
   const [needsReload, setNeedsReload] = useState(false);
 
@@ -361,6 +366,53 @@ export default function SyncPage() {
     }
   };
 
+  const handleLegacyRecovery = async (source) => {
+    const version = getSyncAccountVersion();
+    setRecoveryBusy(true);
+    setSyncError('');
+    try {
+      const account = await getSyncAccount(supabase, session?.user?.id);
+      if (!account || !mountedRef.current || version !== getSyncAccountVersion()) return;
+      if (!libraryLinked) {
+        if (!window.confirm(`Liên kết thư viện trên thiết bị này với ${session.user.email || 'tài khoản đang đăng nhập'}? Việc liên kết chưa đồng bộ hoặc thay đổi dữ liệu.`)) return;
+        if (!await claimSyncLibrary(account)) throw new Error('Thư viện đã liên kết với tài khoản khác.');
+      }
+      if (!source) return;
+      const describe = (state, seconds) => `${state.realm} · ${state.totalExp} EXP · ${seconds} giây ngộ đạo`;
+      const result = await recoverLegacyCultivation(account.client, account.userId, source, ({ cloud, candidate, local }) => {
+        if (!mountedRef.current || !account.isCurrent()) return false;
+        const cloudDescription = cloud
+          ? describe(cloud.state, cloud.state.__meta?.pendingSeconds ?? 0) + ` (rev ${cloud.rev})`
+          : 'Chưa có bản trên Cloud';
+        const action = candidate
+          ? 'Gửi bản đã chọn ' + describe(candidate.state, candidate.seconds) + ' làm yêu cầu OCC mới? Hãy tiếp tục chỉ khi bạn xác nhận đây là dữ liệu của tài khoản đang đăng nhập.'
+          : 'Dùng bản Cloud nếu có và giữ nguyên kho lưu ngoại tuyến? Nếu Cloud trống, dữ liệu đã lưu riêng của tài khoản trên thiết bị vẫn được giữ.';
+        return window.confirm(`Cloud: ${cloudDescription}\nBản hiện có của tài khoản trên thiết bị: ${local.totalExp} EXP\n\n${action}`);
+      });
+      if (!mountedRef.current || !account.isCurrent() || result.cancelled) return;
+      if (result.reviewed || (result.committed && !getLegacyCultivationReview().blocked)) {
+        window.location.reload();
+        return;
+      }
+      setSyncError(result.conflict
+        ? 'Cloud đã thay đổi. Bản cũ vẫn còn trên máy. Hãy đối chiếu lại trước khi thử tiếp.'
+        : 'Chưa xác nhận được kết quả khôi phục. Dữ liệu vẫn được giữ. Hãy thử lại khi kết nối ổn định.');
+    } catch (error) {
+      if (mountedRef.current && version === getSyncAccountVersion()) setSyncError(error.message);
+    } finally {
+      if (mountedRef.current && version === getSyncAccountVersion()) setRecoveryBusy(false);
+    }
+  };
+
+  const exportLegacyArchive = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(legacy.archive, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'thien-co-lau-tu-vi-cu.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   // Resolve novel conflict
   const handleResolveNovelConflict = (choice) => {
     setNovelConflictData(null);
@@ -652,9 +704,29 @@ export default function SyncPage() {
             </label>
           </div>
 
+          {legacy.blocked && (
+            <section aria-label="Khôi phục tu vi" className={styles.card}>
+              <h3>Khôi phục tu vi</h3>
+              {legacy.storageError ? <p>Không đọc được bộ nhớ trình duyệt. Hãy khôi phục quyền truy cập bộ nhớ rồi thử lại.</p> : <>
+                <p>Tu vi cũ vẫn còn trên thiết bị. Bạn có thể tải bản sao trước khi chọn đối chiếu với tài khoản đang đăng nhập.</p>
+                {Object.entries(legacy.candidates).map(([key, entry]) => (
+                  <p key={key}>{key === 'snapshot' ? 'Bản tu vi cũ' : 'Bản trong yêu cầu cũ'} · {entry.state.realm} · {entry.state.totalExp} EXP · {entry.seconds} giây ngộ đạo</p>
+                ))}
+                <button type="button" onClick={exportLegacyArchive}>Tải bản sao tu vi cũ</button>
+                {libraryLinked ? <>
+                  <button type="button" disabled={recoveryBusy || isSyncing} onClick={() => handleLegacyRecovery('cloud')}>Giữ bản Cloud</button>
+                  {legacy.candidates.snapshot && <button type="button" disabled={recoveryBusy || isSyncing} onClick={() => handleLegacyRecovery('snapshot')}>Đối chiếu bản tu vi cũ</button>}
+                  {legacy.candidates.pending && <button type="button" disabled={recoveryBusy || isSyncing} onClick={() => handleLegacyRecovery('pending')}>Đối chiếu bản trong yêu cầu cũ</button>}
+                </> : <button type="button" disabled={recoveryBusy || isSyncing} onClick={() => handleLegacyRecovery(null)}>Liên kết thư viện</button>}
+              </>}
+            </section>
+          )}
+          {!legacy.blocked && legacy.exists && (
+            <button type="button" onClick={exportLegacyArchive}>Tải bản sao tu vi cũ</button>
+          )}
           <button
             className={styles.btnSync}
-            disabled={isSyncing}
+            disabled={isSyncing || recoveryBusy || legacy.blocked}
             onClick={() => startSyncProcess()}
           >
             {isSyncing

@@ -1,4 +1,5 @@
 import { scopedSyncKey } from './sync/syncAccount.js';
+import { getLegacyCultivationReview } from './sync/legacyCultivation.js';
 /**
  * Hệ thống Tu Vi, Chiến Lực & Thất Thập Nhị Huyền Môn Mệnh Đăng (72 Mệnh Đăng) – Thiên Cơ Lâu
  *
@@ -1241,6 +1242,7 @@ export function getCultivationState(profile = getActiveProfile()) {
  * Lưu state tu vi
  */
 export function saveCultivationState(state) {
+  if (getActiveProfile() === 'real' && getLegacyCultivationReview().blocked) return;
   try {
     const currentSeq = typeof state._seq === 'number' && !isNaN(state._seq)
       ? state._seq

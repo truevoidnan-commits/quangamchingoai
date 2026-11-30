@@ -5,8 +5,9 @@ import {
   hasSyncLibraryAccess, makeSyncScope, registerSyncClient, scopedSyncKey, SyncAccountChanged,
 } from '../src/lib/sync/syncAccount.js';
 import {
-  commitCultivationOCC, performSync, reconcilePendingCultivationRequest, syncCultivation,
+  commitCultivationOCC, performSync, reconcilePendingCultivationRequest, recoverLegacyCultivation, syncCultivation,
 } from '../src/lib/sync/syncEngine.js';
+import { getLegacyCultivationReview } from '../src/lib/sync/legacyCultivation.js';
 import {
   CULTIVATION_CONFLICT_KEY, getCultivationConflictState, getPendingCultivationRequest,
   getSyncLedger, PENDING_CULTIVATION_REQUEST_KEY, savePendingCultivationRequest, saveSyncLedger,
@@ -71,7 +72,10 @@ function fixture(url = endpoint, firstUser = 'A') {
         },
         from(table) {
           const result = table === 'cultivation' ? () => server.read(account.userId) : async () => ({ data: [] });
-          const query = { select: () => query, eq: () => query, single: result, then: (resolve) => result().then(resolve) };
+          const query = { select: () => query, eq: () => query, single: result, async maybeSingle() {
+            const value = await result();
+            return value.error?.code === 'PGRST116' ? { data: null } : value;
+          }, then: (resolve) => result().then(resolve) };
           return query;
         },
       };
@@ -90,8 +94,37 @@ beforeEach(() => {
     key: (i) => [...storage.keys()][i],
   };
   Object.defineProperty(globalThis, 'navigator', {
-    configurable: true, value: { onLine: true, locks: { request: (_key, callback) => callback() } },
+    configurable: true, value: { onLine: true },
   });
+  let claimOwner;
+  globalThis.indexedDB = {
+    open() {
+      const opening = {};
+      queueMicrotask(() => {
+        opening.result = {
+          close() {},
+          transaction() {
+            const tx = {
+              abort() { tx.aborted = true; tx.onabort(); },
+              objectStore() {
+                return { put(value) { claimOwner = value; }, get() {
+                  const turn = { result: claimOwner };
+                  queueMicrotask(() => {
+                    turn.onsuccess();
+                    if (!tx.aborted) tx.oncomplete();
+                  });
+                  return turn;
+                } };
+              },
+            };
+            return tx;
+          },
+        };
+        opening.onsuccess();
+      });
+      return opening;
+    },
+  };
   setHostOverrideForTesting('truevoidnan-commits.github.io');
 });
 
@@ -172,6 +205,83 @@ test('Legacy pending and snapshot remain byte-for-byte intact across account and
   a.signIn(null);
   a.signIn('A');
   assert.deepEqual(getPendingCultivationRequest(), pending);
+});
+
+test('Upgrade fails closed while offline and resolves confirmed legacy snapshot through OCC without reusing the unknown key', async () => {
+  const server = fixture();
+  assert.equal(await claimSyncLibrary(await getSyncAccount(server.client)), true);
+  const state = { realm: 'truc_co', totalExp: 700, _seq: 19, inventoryThienDaoPhoi: 2 };
+  const raw = '{ "realm":"truc_co","totalExp":700,"_seq":19,"inventoryThienDaoPhoi":2 }';
+  localStorage.setItem('tcl_cultivation_state_v3', raw);
+  localStorage.setItem('cultivation_pending_seconds', '38');
+  const journal = JSON.stringify({ ...pending, payloadState: state, sentPendingSeconds: 38 });
+  localStorage.setItem(PENDING_CULTIVATION_REQUEST_KEY, journal);
+  assert.equal((await syncCultivation(server.client, 'A', { mode: 'local_master' })).reason, 'legacy_review_required');
+  assert.equal((await runAutoSync(server.client, { force: true })).reason, 'legacy_review_required');
+  const read = server.read;
+  server.read = async () => ({ error: { message: 'offline' } });
+  await assert.rejects(recoverLegacyCultivation(server.client, 'A', 'snapshot', () => assert.fail('must read cloud first')), /offline/);
+  assert.equal(server.calls.length, 0);
+  server.read = read;
+  server.rows.set('A', { rev: 50, state: { realm: 'kim_dan', totalExp: 900 } });
+  const cancelled = await recoverLegacyCultivation(server.client, 'A', 'snapshot', () => false);
+  assert.equal(cancelled.cancelled, true);
+  server.dropAck = true;
+  const lost = await recoverLegacyCultivation(server.client, 'A', 'snapshot', ({ cloud, candidate }) => {
+    assert.equal(cloud.rev, 50);
+    assert.equal(candidate.seconds, 38);
+    return true;
+  });
+  assert.equal(lost.reconciled, false);
+  assert.equal(getLegacyCultivationReview().blocked, true);
+  assert.equal(server.rows.get('A').rev, 51);
+  const key = getPendingCultivationRequest().idempotencyKey;
+  assert.notEqual(key, pending.idempotencyKey);
+  const restored = await recoverLegacyCultivation(server.client, 'A', 'snapshot', () => assert.fail('already confirmed'));
+  assert.equal(restored.rev, 51);
+  assert.deepEqual(server.calls.map((call) => call.args.p_idempotency_key), [key, key]);
+  assert.equal(getLegacyCultivationReview().blocked, false);
+  assert.equal(localStorage.getItem('tcl_cultivation_state_v3'), raw);
+  assert.equal(localStorage.getItem('cultivation_pending_seconds'), '38');
+  assert.equal(localStorage.getItem(PENDING_CULTIVATION_REQUEST_KEY), journal);
+  assert.equal(JSON.parse(localStorage.getItem(getCultivationKey())).totalExp, 700);
+  localStorage.setItem('cultivation_pending_seconds', '39');
+  assert.equal(getLegacyCultivationReview().blocked, true, 'old frontend writes prompt again');
+});
+
+test('Old lost ACK with identical cloud payload is adopted after review without resending', async () => {
+  const server = fixture();
+  await claimSyncLibrary(await getSyncAccount(server.client));
+  const payloadState = { realm: 'kim_dan', totalExp: 2200, _seq: 20 };
+  localStorage.setItem(PENDING_CULTIVATION_REQUEST_KEY, JSON.stringify({ ...pending, payloadState }));
+  server.rows.set('A', { rev: 51, state: { __meta: { pendingSeconds: pending.sentPendingSeconds }, ...payloadState } });
+  const result = await recoverLegacyCultivation(server.client, 'A', 'pending', () => true);
+  assert.equal(result.updatedFromCloud, true);
+  assert.equal(server.calls.length, 0);
+  assert.equal(getSyncLedger().cultivation.lastSyncedRev, 51);
+  assert.equal(getLegacyCultivationReview().blocked, false);
+});
+
+test('Storage write failure during link is retryable without stealing the owner', async () => {
+  const server = fixture();
+  const account = await getSyncAccount(server.client);
+  const write = localStorage.setItem;
+  localStorage.setItem = () => { throw new Error('storage denied'); };
+  await assert.rejects(claimSyncLibrary(account), /storage denied/);
+  assert.equal(hasSyncLibraryAccess(account), false);
+  localStorage.setItem = write;
+  assert.equal(await claimSyncLibrary(account), true);
+});
+
+test('Missing IndexedDB fails closed without a non-atomic localStorage fallback', async () => {
+  const server = fixture();
+  const account = await getSyncAccount(server.client);
+  const available = globalThis.indexedDB;
+  globalThis.indexedDB = undefined;
+  await assert.rejects(claimSyncLibrary(account), /IndexedDB/);
+  assert.equal(hasSyncLibraryAccess(account), false);
+  globalThis.indexedDB = available;
+  assert.equal(await claimSyncLibrary(account), true);
 });
 
 test('Transport pins Authorization and rejects a stale response and same-account relogin', async () => {

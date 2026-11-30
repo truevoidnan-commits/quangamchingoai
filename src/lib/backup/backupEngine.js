@@ -1,4 +1,5 @@
 import { getSyncAccountVersion } from '../sync/syncAccount.js';
+import { getLegacyCultivationReview } from '../sync/legacyCultivation.js';
 /**
  * src/lib/backup/backupEngine.js
  * Engine Sao lưu & Khôi phục (Backup & Restore) độc lập với Cloud Sync
@@ -345,7 +346,7 @@ export async function createBackupData(options = {}, onProgress = null) {
 
   // 3. Phần Tu vi
   // Ràng buộc bảo mật: Sandbox KHÔNG BAO GIỜ được xuất tu vi!
-  if (parts.cultivation && currentProfile === 'real') {
+  if (parts.cultivation && currentProfile === 'real' && !getLegacyCultivationReview().blocked) {
     try {
       const rawState = localStorage.getItem(getCultivationKey('state', 'real'));
       const state = rawState ? JSON.parse(rawState) : null;
@@ -938,7 +939,9 @@ export async function performRestore(options = {}, onProgress = null) {
 
   // 3. Khôi phục Tu vi (Cultivation)
   if (selectedParts.cultivation && confirmCultivation && backupObj.parts.cultivation?.state) {
-    if (currentProfile === 'sandbox') {
+    if (getLegacyCultivationReview().blocked) {
+      report.errors.push('Hãy đối chiếu tu vi cũ trước khi khôi phục bản sao tu vi khác.');
+    } else if (currentProfile === 'sandbox') {
       report.errors.push('Bị từ chối: không thể khôi phục tu vi vào hồ sơ Sandbox.');
     } else {
       try {

@@ -5,7 +5,7 @@ import './styles/globals.css'
 import './styles/animations.css'
 import App from './App.jsx'
 import { supabase } from './lib/supabaseClient.js';
-import { getActiveSyncScope, getSyncAccountVersion, getSyncLibraryState, subscribeSyncAccount } from './lib/sync/syncAccount.js';
+import { getActiveSyncScope, getSyncAccountVersion, getSyncLibraryState, subscribeSyncAccount, subscribeSyncLibrary } from './lib/sync/syncAccount.js';
 
 // Clean up and unregister any legacy Service Worker to guarantee 0 white screens
 if ('serviceWorker' in navigator) {
@@ -30,7 +30,8 @@ let reactRoot = null;
 
 function AccountApp() {
   const version = useSyncExternalStore(subscribeSyncAccount, getSyncAccountVersion);
-  if (getActiveSyncScope() && getSyncLibraryState() === 'other_account') {
+  const libraryState = useSyncExternalStore(subscribeSyncLibrary, getSyncLibraryState);
+  if (getActiveSyncScope() && libraryState === 'other_account') {
     return (
       <main style={{ maxWidth: 560, margin: '4rem auto', padding: '1.5rem' }}>
         <h1>Thư viện thuộc tài khoản khác</h1>
@@ -75,8 +76,9 @@ if (typeof window !== 'undefined' && window.__ALLOW_LOCAL_SYNC__) {
     import('./lib/cultivation.js'),
     import('./lib/storage.js'),
     import('./lib/supabaseClient.js'),
-  ]).then(([engine, ledger, auto, cult, storage, supa]) => {
-    window.__TCL_TEST_HARNESS__ = { engine, ledger, auto, cult, storage, supa };
+    import('./lib/sync/syncAccount.js'),
+  ]).then(([engine, ledger, auto, cult, storage, supa, account]) => {
+    window.__TCL_TEST_HARNESS__ = { engine, ledger, auto, cult, storage, supa, account };
   }).catch((err) => {
     console.error('Lỗi nạp E2E Test Harness:', err);
   });

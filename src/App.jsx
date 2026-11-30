@@ -33,6 +33,7 @@ import { preloadCoreArtifactIcons } from './lib/artifactIcons';
 import { startBackgroundPrefetch } from './lib/backgroundPrefetch';
 import { runMigrationV2 } from './lib/migration';
 import SandboxBanner from './components/cultivation/SandboxBanner';
+import { getLegacyCultivationReview } from './lib/sync/legacyCultivation.js';
 import { initAutoSync, pullCultivationBeforeMeditation } from './lib/sync/autoSync.js';
 
 function ScrollRestorer() {
@@ -108,6 +109,8 @@ class ErrorBoundary extends React.Component {
 
 function MainLayout() {
   const location = useLocation();
+  const cultivationNeedsReview = getLegacyCultivationReview().blocked;
+  const cultivationNotice = <section><h1>Tu vi đang chờ đối chiếu</h1><a href="#/sync">Mở Khôi phục tu vi</a></section>;
   const hideHeader = 
     location.pathname.startsWith('/cultivation') || 
     location.pathname.startsWith('/sanctum') ||
@@ -139,8 +142,12 @@ function MainLayout() {
           <Route path="/novel/:novelId/add-chapter" element={<Suspense fallback={<RouteLoadingFallback />}><AddChapterPage /></Suspense>} />
           <Route path="/novel/:novelId/edit-chapter/:chapterId" element={<Suspense fallback={<RouteLoadingFallback />}><AddChapterPage /></Suspense>} />
           <Route path="/search" element={<Suspense fallback={<RouteLoadingFallback />}><SearchPage /></Suspense>} />
-          <Route path="/cultivation" element={<Suspense fallback={<RouteLoadingFallback />}><CultivationWorkspace /></Suspense>} />
-          <Route path="/sanctum" element={<Suspense fallback={<RouteLoadingFallback />}><SanctumPage /></Suspense>} />
+          <Route path="/cultivation" element={cultivationNeedsReview
+            ? cultivationNotice
+            : <Suspense fallback={<RouteLoadingFallback />}><CultivationWorkspace /></Suspense>} />
+          <Route path="/sanctum" element={cultivationNeedsReview
+            ? cultivationNotice
+            : <Suspense fallback={<RouteLoadingFallback />}><SanctumPage /></Suspense>} />
           <Route path="/sync" element={<Suspense fallback={<RouteLoadingFallback />}><SyncPage /></Suspense>} />
           <Route path="/backup" element={<Suspense fallback={<RouteLoadingFallback />}><BackupPage /></Suspense>} />
           <Route path="/comics" element={<Suspense fallback={<RouteLoadingFallback />}><ComicsPage /></Suspense>} />
@@ -162,6 +169,11 @@ export default function App() {
       <CultivationProvider>
         <ScrollRestorer />
         <SandboxBanner />
+        {getLegacyCultivationReview().blocked && (
+          <aside role="status" style={{ padding: '0.65rem 1rem', textAlign: 'center' }}>
+            Bản tu vi cũ vẫn còn trên thiết bị. <a href="#/sync">Mở Khôi phục tu vi</a>
+          </aside>
+        )}
         <MainLayout />
       </CultivationProvider>
     </ErrorBoundary>

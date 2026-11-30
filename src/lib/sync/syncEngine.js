@@ -1,4 +1,5 @@
 import { getSyncAccount, hasSyncLibraryAccess, getSyncTransportAccount, scopedSyncKey, SyncAccountChanged } from './syncAccount.js';
+import { getLegacyCultivationReview, recordLegacyCultivationReview } from './legacyCultivation.js';
 import {
   logSyncEvent,
   recordSyncSuccess,
@@ -619,6 +620,11 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
     if (occRes.status === 'SUCCESS') {
       const committedRev = occRes.rev || occRes.committed_rev;
       const now = Date.now();
+      if (pendingReq.legacySignature) {
+        backupCultivationState(getCultivationState());
+        localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(pendingReq.payloadState));
+        localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(pendingReq.sentPendingSeconds));
+      }
       ledger.cultivation = {
         ...ledger.cultivation,
         lastSyncedRev: committedRev,
@@ -628,6 +634,7 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
         conflictPending: false,
       };
       if (!saveSyncLedger(ledger)) throw new Error('Chưa thể lưu xác nhận OCC trên máy.');
+      if (pendingReq.legacySignature) recordLegacyCultivationReview(account, pendingReq.legacySignature);
       clearPendingCultivationRequest();
       clearCultivationConflictState();
 
@@ -679,6 +686,79 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
   }
 }
 
+function sameSnapshot(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object'
+    || Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length
+    && keys.every((key) => Object.hasOwn(right, key) && sameSnapshot(left[key], right[key]));
+}
+
+export async function recoverLegacyCultivation(supabase, userId, source, confirm) {
+  const account = await getSyncAccount(supabase, userId);
+  if (!hasSyncLibraryAccess(account) || getActiveProfile() !== 'real') return { skipped: true };
+  if (!acquireSyncLock(account.scope)) return { locked: true };
+  try {
+    if (getPendingCultivationRequest()) {
+      return await reconcilePendingCultivationRequest(account.client, userId);
+    }
+    const review = getLegacyCultivationReview(account.scope);
+    if (!review.blocked || review.storageError) return { skipped: true };
+    const candidate = review.candidates[source];
+    if (source !== 'cloud' && !candidate) return { skipped: true };
+    const readCloud = () => account.client.from('cultivation').select('*').eq('user_id', userId).maybeSingle();
+    const { data: cloud, error } = await readCloud();
+    await account.verify();
+    if (error) throw new Error(error.message || 'Chưa thể đọc bản Cloud.');
+    if (cloud && (!cloud.state || !Number.isSafeInteger(cloud.rev) || cloud.rev < 1)) {
+      throw new Error('Cloud chưa cung cấp bản tu vi có revision hợp lệ.');
+    }
+    const local = getCultivationState();
+    if (!await confirm({ cloud, candidate, local })) return { cancelled: true };
+    await account.verify();
+    if (getLegacyCultivationReview(account.scope).signature !== review.signature || getPendingCultivationRequest()) {
+      return { skipped: true };
+    }
+    const { __meta, ...cloudState } = cloud?.state || {};
+    const cloudSeconds = __meta?.pendingSeconds ?? 0;
+    if (source === 'cloud' || (cloud && candidate.seconds === cloudSeconds && sameSnapshot(candidate.state, cloudState))) {
+      const latest = await readCloud();
+      await account.verify();
+      account.assertCurrent();
+      if (latest.error) throw new Error(latest.error.message || 'Chưa thể xác minh lại bản Cloud.');
+      if (!sameSnapshot(latest.data, cloud) || getLegacyCultivationReview(account.scope).signature !== review.signature
+        || getPendingCultivationRequest()) return { conflict: true };
+      // Empty Cloud is a deliberate choice to keep the archive and continue offline.
+      if (cloud) {
+        backupCultivationState(local);
+        localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify({ ...cloudState, _rev: cloud.rev, _seq: cloud.rev, _updatedAt: cloud.updated_at }));
+        localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(cloudSeconds));
+        const ledger = getSyncLedger();
+        ledger.cultivation = { lastSyncedRev: cloud.rev, lastSyncedLocalSeq: cloud.rev, lastSyncedPending: cloudSeconds, lastCloudUpdatedAt: cloud.updated_at };
+        if (!saveSyncLedger(ledger)) throw new Error('Chưa thể lưu đối chiếu Cloud trên máy.');
+        clearCultivationConflictState();
+      }
+      recordLegacyCultivationReview(account, review.signature);
+      return { reviewed: true, updatedFromCloud: Boolean(cloud) };
+    }
+    const seq = Math.max(Number(local._seq) || 0, Number(candidate.state._seq ?? candidate.state._rev) || 0, 1);
+    const pending = {
+      idempotencyKey: 'legacy_' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      expectedRev: cloud?.rev ?? 0,
+      sentLocalSeq: seq,
+      sentPendingSeconds: candidate.seconds,
+      payloadState: { ...candidate.state, _seq: seq, _rev: seq },
+      createdAt: Date.now(),
+      legacySignature: review.signature,
+    };
+    if (!savePendingCultivationRequest(pending)) throw new Error('Chưa thể lưu yêu cầu khôi phục trên máy.');
+    return await reconcilePendingCultivationRequest(account.client, userId);
+  } finally {
+    releaseSyncLock(account.scope);
+  }
+}
+
 /**
  * Đồng bộ Tu Vi (cultivation table) - CHỈ HỒ SƠ THẬT (REAL)
  */
@@ -712,6 +792,8 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       return { pushedToCloud: true, rev: recRes.rev, reconciled: true };
     }
   }
+
+  if (getLegacyCultivationReview(account.scope).blocked) return { skipped: true, reason: 'legacy_review_required' };
 
   const { data: cloudCultivation, error: fetchErr } = await supabase
     .from('cultivation')
@@ -1586,6 +1668,9 @@ export async function performSync(supabase, {
   if (!hasSyncLibraryAccess(account)) {
     return { success: false, errors: ['Thư viện chưa được liên kết với tài khoản đang đăng nhập.'] };
   }
+  if (getLegacyCultivationReview(account.scope).blocked) {
+    return { success: false, errors: ['Hãy đối chiếu bản tu vi cũ trước khi đồng bộ.'] };
+  }
   supabase = account.client;
   const reportProgress = onProgress;
   onProgress = (progress) => {
@@ -2397,7 +2482,9 @@ export async function performSync(supabase, {
     if (cultivationRes.conflict || (cultivationRes.skipped && getActiveProfile() === 'real')) {
       errors.push(cultivationRes.conflict
         ? 'Xung đột tu vi chưa được giải quyết. Bản tu vi trên máy vẫn được giữ.'
-        : 'Chưa thể xác nhận đồng bộ tu vi. Vui lòng thử lại.');
+        : cultivationRes.reason === 'legacy_review_required'
+          ? 'Hãy xử lý bản tu vi cũ trong mục Khôi phục tu vi trước khi đồng bộ tu vi.'
+          : 'Chưa thể xác nhận đồng bộ tu vi. Vui lòng thử lại.');
     }
     const isAllSuccess = errors.length === 0;
     if (isAllSuccess) {

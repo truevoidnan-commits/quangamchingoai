@@ -1,4 +1,5 @@
 import { getSyncAccount, hasSyncLibraryAccess, scopedSyncKey, subscribeSyncAccount } from './syncAccount.js';
+import { getLegacyCultivationReview } from './legacyCultivation.js';
 /**
  * src/lib/sync/autoSync.js
  * Đồng bộ hai chiều tự động cho Phase 2 (Ưu tiên việc nhẹ trước, truyện nặng sau).
@@ -258,6 +259,7 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
     }
   }
 
+  if (getLegacyCultivationReview(account.scope).blocked) return { skipped: true, reason: 'legacy_review_required' };
   // 0.1 Nếu có conflict chưa giải quyết -> Không kéo đè
   const existingConflict = getCultivationConflictState();
   if (existingConflict || getSyncLedger()?.cultivation?.conflictPending) {
@@ -407,6 +409,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
   // Khóa chống chạy trùng
   const account = await getSyncAccount(customSupabase || supabase, options.expectedUserId);
   if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  if (getLegacyCultivationReview(account.scope).blocked) return { skipped: true, reason: 'legacy_review_required' };
   if (options.isCurrent && !options.isCurrent()) return { skipped: true, reason: 'stale_trigger' };
   const { client, userId } = account;
   _cachedUserId = userId;
@@ -701,6 +704,11 @@ export async function runAutoSync(customSupabase = null, options = {}) {
       }
     }
 
+    if (getLegacyCultivationReview(account.scope).blocked) {
+      hasAttention = true;
+      attentionReason = 'legacy_review_required';
+      skipCultivation = true;
+    }
     if (!skipCultivation) {
       const localState = getCultivationState();
       let localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
@@ -1318,6 +1326,7 @@ export async function quickPushLibraryMetadata(customSupabase = null) {
   if (getActiveProfile() !== 'real') return;
   const account = await getSyncAccount(customSupabase || supabase);
   if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  if (getLegacyCultivationReview(account.scope).blocked) return { skipped: true, reason: 'legacy_review_required' };
   const { client, userId } = account;
 
   try {
@@ -1374,6 +1383,7 @@ export async function quickSyncCloudMetadata(customSupabase = null) {
   if (getActiveProfile() !== 'real') return false;
   const account = await getSyncAccount(customSupabase || supabase);
   if (!hasSyncLibraryAccess(account)) return { skipped: true, reason: 'library_account_unavailable' };
+  if (getLegacyCultivationReview(account.scope).blocked) return { skipped: true, reason: 'legacy_review_required' };
   const { client, userId } = account;
 
   try {
@@ -1607,6 +1617,7 @@ export async function flushReadingProgress(customSupabase = null) {
   const account = await getSyncAccount(customSupabase || supabase);
   if (!account) return { flushed: 0, reason: 'not_logged_in' };
   if (!hasSyncLibraryAccess(account)) return { flushed: 0, reason: 'library_account_unavailable' };
+  if (getLegacyCultivationReview(account.scope).blocked) return { flushed: 0, reason: 'legacy_review_required' };
   const { client, userId } = account;
 
   try {

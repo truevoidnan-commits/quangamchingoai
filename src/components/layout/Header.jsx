@@ -1,6 +1,7 @@
 import Icon, { IconBook, IconVideo, IconBookOpen } from '../ui/Icon';
 import { useState, useEffect, useRef } from 'react';
 import { getSyncStatus } from '../../lib/sync/autoSync.js';
+import { getLegacyCultivationReview } from '../../lib/sync/legacyCultivation.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { isVaultSessionUnlocked } from '../../lib/storage.js';
 import { useCultivationContext } from '../../context/CultivationContext';
@@ -14,6 +15,7 @@ export default function Header() {
   const isComics = location.pathname.startsWith('/comics');
   const isLobby = location.pathname === '/' || isComics || isVideos;
   const { displayName, cultivation } = useCultivationContext();
+  const cultivationNeedsReview = getLegacyCultivationReview().blocked;
   const [syncStatus, setSyncStatusState] = useState(() => getSyncStatus());
 
   const searchParams = new URLSearchParams(location.search);
@@ -307,18 +309,18 @@ export default function Header() {
 
             {/* Cultivation Pill Button */}
             <Link
-              to="/cultivation"
+              to={cultivationNeedsReview ? '/sync' : '/cultivation'}
               className={styles.cultivationBadge}
-              title="Mở Bảng Tu Vi"
-              aria-label="Bảng Tu Vi"
+              title={cultivationNeedsReview ? 'Khôi phục tu vi' : 'Mở Bảng Tu Vi'}
+              aria-label={cultivationNeedsReview ? 'Tu vi chờ đối chiếu' : 'Bảng Tu Vi'}
             >
               <span className={styles.badgeIcon}>
                 <Icon
-                  name={cultivation.realm === 'ngung_khi' ? 'realm-ngung-khi' : cultivation.realm === 'truc_co' ? 'realm-truc-co' : 'realm-kim-dan'}
+                  name={cultivationNeedsReview ? 'sync' : cultivation.realm === 'ngung_khi' ? 'realm-ngung-khi' : cultivation.realm === 'truc_co' ? 'realm-truc-co' : 'realm-kim-dan'}
                   size={14}
                 />
               </span>
-              <span className={styles.badgeText}>{displayName}</span>
+              <span className={styles.badgeText}>{cultivationNeedsReview ? 'Tu vi chờ đối chiếu' : displayName}</span>
             </Link>
 
             {(isComics || isVideos) ? (

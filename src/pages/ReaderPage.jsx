@@ -1,4 +1,5 @@
 import { getSyncAccountVersion } from '../lib/sync/syncAccount.js';
+import { getLegacyCultivationReview } from '../lib/sync/legacyCultivation.js';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
@@ -389,6 +390,7 @@ export default function ReaderPage() {
   }, [settings, updateSettings, cancelPositioning]);
 
   const [accountVersion] = useState(getSyncAccountVersion);
+  const cultivationNeedsReview = getLegacyCultivationReview().blocked;
 
   // Persist the position measured on native reader input, never the DOM at flush time.
   const saveCurrentPositionImmediate = useCallback(() => {
@@ -488,10 +490,10 @@ export default function ReaderPage() {
 
   // Lưu lại thời gian ngộ đạo vào localStorage để không bị mất khi thoát trang
   useEffect(() => {
-    if (accountVersion === getSyncAccountVersion()) {
+    if (!cultivationNeedsReview && accountVersion === getSyncAccountVersion()) {
       localStorage.setItem(getCultivationKey('pending_seconds'), cycleSeconds.toString());
     }
-  }, [accountVersion, cycleSeconds]);
+  }, [accountVersion, cultivationNeedsReview, cycleSeconds]);
 
   // Record an explicit chapter navigation. Cloud jumps and passive opens preserve the pulled timestamp.
   useEffect(() => {
@@ -507,7 +509,7 @@ export default function ReaderPage() {
 
   // Bộ đếm ngộ đạo thực tế (mỗi giây tăng 1s, đủ 60s tự động cộng tu vi và rơi cơ duyên)
   useEffect(() => {
-    if (!chapter || loading || shouldWaitForPull) return;
+    if (!chapter || loading || shouldWaitForPull || cultivationNeedsReview) return;
 
     const interval = setInterval(() => {
       if (accountVersion !== getSyncAccountVersion()) return;
@@ -540,7 +542,7 @@ export default function ReaderPage() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [accountVersion, chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp]);
+  }, [accountVersion, cultivationNeedsReview, chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp]);
 
   useLayoutEffect(() => {
     if (!chapter || String(chapter.id) !== chapterId || isContentLoading) return;
@@ -1031,9 +1033,9 @@ export default function ReaderPage() {
                   <Icon name="meditation" size={12} />
                 </span>
               </div>
-              <span className={styles.meditationPillText}>
-                Ngộ đạo <strong className={styles.meditationSec}>{cycleSeconds}</strong>/60s
-              </span>
+                <span className={styles.meditationPillText}>
+                  {cultivationNeedsReview ? 'Tu vi chờ đối chiếu' : <>Ngộ đạo <strong className={styles.meditationSec}>{cycleSeconds}</strong>/60s</>}
+                </span>
             </div>
           </div>
 
@@ -1354,7 +1356,7 @@ export default function ReaderPage() {
       />
 
       {/* Cultivation Modal - only rendered when open with zero layout shift/spinner */}
-      {cultivationOpen && (
+      {cultivationOpen && !cultivationNeedsReview && (
         <Suspense fallback={null}>
           <CultivationModal
             isOpen={cultivationOpen}

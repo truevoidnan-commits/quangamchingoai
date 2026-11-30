@@ -2,6 +2,7 @@ const clients = new WeakMap();
 const transports = new WeakMap();
 const listeners = new Set();
 const LIBRARY_OWNER_KEY = 'tcl_sync_library_owner_v1';
+const LIBRARY_OWNER_CHANGED = 'tcl_sync_library_owner_changed';
 let activeScope = null;
 let version = 0;
 
@@ -122,17 +123,77 @@ export function hasSyncLibraryAccess(account) {
   }
 }
 
+export function subscribeSyncLibrary(listener) {
+  const onStorage = (event) => {
+    if (event.key === LIBRARY_OWNER_KEY || event.key === null) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(LIBRARY_OWNER_CHANGED, listener);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(LIBRARY_OWNER_CHANGED, listener);
+  };
+}
+
 // The library, bookmarks and other existing IndexedDB data are a shared
 // browser dataset. A second account must use a separate browser profile.
 export async function claimSyncLibrary(account) {
-  if (!globalThis.navigator?.locks) return false;
-  return navigator.locks.request(LIBRARY_OWNER_KEY, async () => {
-    await account.verify();
-    account.assertCurrent();
-    const owner = localStorage.getItem(LIBRARY_OWNER_KEY);
-    if (owner && owner !== account.scope) return false;
-    localStorage.setItem(LIBRARY_OWNER_KEY, account.scope);
-    return hasSyncLibraryAccess(account);
+  await account.verify();
+  if (!globalThis.indexedDB) throw new Error('Trình duyệt chưa cho phép mở IndexedDB. Hãy bật bộ nhớ trang rồi thử lại.');
+  // All tabs use the same authoritative read/write transaction, including
+  // HTTP LAN. Publish the localStorage mirror only after the claim commits.
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open('tcl_sync_account', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('claims');
+    opening.onerror = () => reject(opening.error);
+    let blocked = false;
+    opening.onblocked = () => {
+      blocked = true;
+      reject(new Error('Bộ nhớ đang bận. Hãy đóng các tab khác rồi thử lại.'));
+    };
+    opening.onsuccess = () => {
+      const db = opening.result;
+      if (blocked) {
+        db.close();
+        return;
+      }
+      try {
+        const tx = db.transaction('claims', 'readwrite');
+        let claimed = false;
+        let failure;
+        const store = tx.objectStore('claims');
+        const turn = store.get(LIBRARY_OWNER_KEY);
+        turn.onsuccess = () => {
+          try {
+            account.assertCurrent();
+            const owner = turn.result ?? localStorage.getItem(LIBRARY_OWNER_KEY);
+            if (!owner || owner === account.scope) {
+              store.put(account.scope, LIBRARY_OWNER_KEY);
+              claimed = true;
+            }
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+        tx.onabort = () => { db.close(); reject(failure || tx.error); };
+        tx.oncomplete = () => {
+          db.close();
+          if (!claimed) return resolve(false);
+          try {
+            account.assertCurrent();
+            localStorage.setItem(LIBRARY_OWNER_KEY, account.scope);
+            if (typeof window !== 'undefined') window.dispatchEvent(new Event(LIBRARY_OWNER_CHANGED));
+            resolve(hasSyncLibraryAccess(account));
+          } catch (error) {
+            reject(error);
+          }
+        };
+      } catch (error) {
+        db.close();
+        reject(error);
+      }
+    };
   });
 }
 
