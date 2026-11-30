@@ -3,7 +3,7 @@ import Icon, { toIconKey, GlyphIcon } from '../ui/Icon';
 import { getAssetUrl } from '../../lib/assetHelper';
 export { getAssetUrl };
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useCultivationContext } from '../../context/CultivationContext';
 import { 
   LIFE_LAMPS, 
@@ -21,7 +21,7 @@ import {
 } from '../../lib/cultivation';
 import ArtifactIcon from './ArtifactIcon';
 import { THAN_PHAM_AI_ICONS, LAMP_THAN_PHAM_AI_ICONS, getLampImageUrl, getArtifactImageUrl } from '../../lib/artifactIcons';
-import { DAO_ANH_LIST, findDaoAnhDefinition, getDaoAnhEvolutionImage, getDaoAnhSvgTransform } from '../../lib/daoAnhData';
+import { DAO_ANH_LIST, findDaoAnhDefinition, getDaoAnhBBox, getDaoAnhEvolutionImage, getDaoAnhSvgTransform } from '../../lib/daoAnhData';
 import DaoAnhAvatarRenderer from './DaoAnhAvatarRenderer';
 import LinhTangVisualizer from './LinhTangVisualizer';
 import styles from './RealmPreviewVisualizer.module.css';
@@ -1642,6 +1642,27 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
 
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
   const [useTabsLayout, setUseTabsLayout] = useState(typeof window !== 'undefined' ? window.innerWidth <= 1024 : false);
+  const daoAnhSvgRef = useRef(null);
+  const [daoAnhEdges, setDaoAnhEdges] = useState(null);
+
+  useLayoutEffect(() => {
+    const svg = daoAnhSvgRef.current;
+    if (!svg || cultivation?.daoAnhs?.length !== 13) return;
+
+    const measureEdges = () => {
+      const matrix = svg.getScreenCTM();
+      if (!matrix?.a) return;
+      const bounds = svg.getBoundingClientRect();
+      setDaoAnhEdges({
+        left: (Math.max(0, bounds.left) - matrix.e) / matrix.a,
+        right: (Math.min(document.documentElement.clientWidth, bounds.right) - matrix.e) / matrix.a,
+      });
+    };
+    measureEdges();
+    const observer = new ResizeObserver(measureEdges);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [activeViewRealm, isMobile, cultivation?.daoAnhs?.length]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -4600,6 +4621,8 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
         const lampCount = lampList.length;
         const existingDaoAnhs = cultivation?.daoAnhs || [];
         const daoAnhCount = existingDaoAnhs.length;
+        const portraitSize = daoAnhCount === 13 ? 144 * 1.45 : 144;
+        const portraitGrowth = portraitSize - 144;
         const totalThienMenh = cultivation?.totalThienMenh || 0;
         const maxKiepCount = existingDaoAnhs.filter(d => (d.currentKiep || 0) >= 5).length;
         const focusedDaoAnhObj = focusedDaoAnhId !== null ? (() => {
@@ -5239,6 +5262,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
               overflow: 'hidden'
             }}>
               <svg
+                ref={daoAnhSvgRef}
                 viewBox={`0 0 ${naCanvasWidth} ${naCanvasHeight}`}
                 preserveAspectRatio="xMidYMid meet"
                 style={{
@@ -5395,6 +5419,25 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                   const arch = { name: 'Đạo Anh', color: '#fbbf24' };
                   const daoAnhDef = findDaoAnhDefinition(daoAnh, cultivation);
                   const nodeScale = (pos.scale || 1.0) * 1.30;
+                  const portraitBounds = portraitGrowth ? getDaoAnhBBox(daoAnhDef, currentKiep) : null;
+                  const portraitTransform = getDaoAnhSvgTransform(daoAnhDef, currentKiep);
+                  let portraitShift = 0;
+                  const fitRight = daoAnhDef?.id === 'da_cam_ky_cuc_dao';
+                  const fitLeft = isMobile && daoAnhDef?.id === 'da_cuu_chuyen_luan_hoi';
+                  if (portraitBounds && daoAnhEdges && (fitRight || fitLeft)) {
+                    const translateX = Number.parseFloat(portraitTransform.slice('translate('.length));
+                    const fittedScale = Number.parseFloat(portraitTransform.split('scale(')[1]);
+                    const centerX = -72 + 144 * portraitBounds.cx;
+                    const halfWidth = portraitSize * portraitBounds.w / 2;
+                    // Account for the 1.02 scale at the peak of spiritBreathing.
+                    const breathingScale = nodeScale * 1.02;
+                    const edgeX = pos.x + breathingScale *
+                      (translateX + fittedScale * (centerX + (fitRight ? halfWidth : -halfWidth)));
+                    const correction = fitRight
+                      ? Math.min(0, daoAnhEdges.right - edgeX)
+                      : Math.max(0, daoAnhEdges.left - edgeX);
+                    portraitShift = correction / (breathingScale * fittedScale);
+                  }
                   
                   const isSelectedForSwap = isSwapMode && swapSelectedIdx !== null && swapSelectedIdx === idx;
 
@@ -5485,13 +5528,13 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                             {/* 1. HIỂN THỊ ĐẠO ẢNH PHÁP THÂN HOÀNG KIM / CHIBI GEN AI (CHUẨN 144x144) */}
                             <g>
                               {daoAnhDef?.image ? (
-                                <g transform={getDaoAnhSvgTransform(daoAnhDef, currentKiep)}>
+                                <g transform={portraitTransform}>
                                   <image
                                     href={getAssetUrl(getDaoAnhEvolutionImage(daoAnhDef, currentKiep, 'thumb'))}
-                                    x="-72"
-                                    y="-76"
-                                    width="144"
-                                    height="144"
+                                    x={-72 - portraitGrowth * (portraitBounds?.cx ?? 0.5) + portraitShift}
+                                    y={-76 - portraitGrowth * (portraitBounds?.cy ?? 0.5)}
+                                    width={portraitSize}
+                                    height={portraitSize}
                                     preserveAspectRatio="xMidYMid meet"
                                     style={{
                                       filter: isSelectedForSwap
