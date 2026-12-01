@@ -677,6 +677,71 @@ try {
     assert.deepEqual(await writes(page), [incoming]);
     await closeDevice(dev);
   }
+  {
+    const runs = Number(process.env.READER_TEST_RESIZE_RUNS || 4);
+    const dev = await device(390);
+    const { page, context } = dev;
+    await openReader(page);
+    await ready(page);
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: y === undefined ? [] : [{ x: 145, y }],
+    });
+    let inertialRuns = 0;
+    for (let run = 0; run < runs; run++) {
+      const previousProgress = await progress(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const startY = await page.evaluate(distance => {
+        window.scrollTo({ top: document.scrollingElement.scrollHeight - innerHeight - distance, behavior: 'instant' });
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(scrollY))));
+      }, 780 + (run % 4) * 290);
+      await page.evaluate(() => {
+        const listeners = new AbortController();
+        const swipe = { listeners, samples: [], releaseY: null, lastMotionAt: performance.now() };
+        window.resizeSwipe = swipe;
+        const sample = () => {
+          swipe.samples.push({ y: scrollY, limit: document.scrollingElement.scrollHeight - innerHeight });
+          swipe.lastMotionAt = performance.now();
+        };
+        sample();
+        for (const event of ['scroll', 'resize']) addEventListener(event, sample, { signal: listeners.signal });
+        addEventListener('touchend', () => { swipe.releaseY = scrollY; }, { signal: listeners.signal });
+      });
+      await touch('touchStart', 620);
+      for (const y of [570, 490, 380, 265]) {
+        await touch('touchMove', y);
+        if (y === 490 && run % 3 === 1) await page.setViewportSize({ width: 390, height: 825 });
+        await delay(16 + (run % 5) * 3);
+      }
+      await touch('touchEnd');
+      await page.setViewportSize({ width: 390, height: 806 + run % 7 });
+      await delay(75 + (run % 7) * 8);
+      await page.setViewportSize({ width: 390, height: 850 + run % 11 });
+      await page.waitForFunction(() => performance.now() - window.resizeSwipe.lastMotionAt >= 180);
+      const { samples, releaseY, stopped } = await page.evaluate(() => {
+        const { listeners, samples, releaseY } = window.resizeSwipe;
+        listeners.abort();
+        return { samples, releaseY, stopped: scrollY };
+      });
+      assert.notEqual(releaseY, null, `Swipe ${run + 1} must release its touch`);
+      assert.ok(stopped > startY + 250, `Swipe ${run + 1} must move down`);
+      if (stopped > releaseY + 40) inertialRuns++;
+      for (let i = 1; i < samples.length; i++) {
+        const { y, limit } = samples[i];
+        const expectedMinimum = Math.min(samples[i - 1].y, limit);
+        assert.ok(y >= expectedMinimum - 2, `Swipe ${run + 1} jumped up ${expectedMinimum - y}px at limit ${limit}`);
+      }
+      await waitForReading(page, previousProgress.updatedAt);
+      const savedY = (await progress(page)).scrollTop;
+      // The final frame can be a native clamp or arrive after a resize-induced scrollend.
+      assert.ok(savedY > startY && samples.some(({ y }) => Math.abs(y - savedY) <= 1),
+        `Swipe ${run + 1} must save a position reached during the swipe`);
+    }
+    assert.ok(inertialRuns > 0, 'Height changes must also be exercised during native inertia');
+    await cdp.detach();
+    await closeDevice(dev);
+    console.log(`Mobile Chrome: ${runs} near-end swipes with height changes and saved progress verified (${inertialRuns} with momentum after release).`);
+  }
   console.log(`Reader route regression passed with outbound requests blocked (${devMode ? 'Vite dev / StrictMode' : 'production build'}).`);
 } finally {
   await browser.close();

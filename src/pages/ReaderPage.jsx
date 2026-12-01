@@ -596,7 +596,14 @@ export default function ReaderPage() {
       realignAfterLayout();
     });
     contentObserver?.observe(content);
-    window.addEventListener('resize', realignAfterLayout);
+    let viewportWidth = window.innerWidth;
+    const onResize = () => {
+      // Mobile browser chrome can resize the viewport during a native fling.
+      if (window.innerWidth === viewportWidth) return;
+      viewportWidth = window.innerWidth;
+      realignAfterLayout();
+    };
+    window.addEventListener('resize', onResize);
     document.fonts?.addEventListener('loadingdone', onFontsLoaded);
     const onHidden = () => {
       if (document.visibilityState === 'hidden') saveAndFlushPosition();
@@ -610,7 +617,7 @@ export default function ReaderPage() {
       intent.dispose();
       scrollIntentRef.current = null;
       window.removeEventListener('scroll', handleVisualScroll);
-      window.removeEventListener('resize', realignAfterLayout);
+      window.removeEventListener('resize', onResize);
       contentObserver?.disconnect();
       document.fonts?.removeEventListener('loadingdone', onFontsLoaded);
       document.removeEventListener('visibilitychange', onHidden, true);

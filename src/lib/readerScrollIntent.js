@@ -14,6 +14,7 @@ export function trackReaderScroll(win, { onIntent, onScroll }) {
   let moved = false;
   let lastY = win.scrollY;
   let lastLimit = getScrollLimit(doc);
+  let viewportWidth = win.innerWidth;
 
   const reset = () => {
     direction = 0;
@@ -91,11 +92,17 @@ export function trackReaderScroll(win, { onIntent, onScroll }) {
     draggingScrollbar = false;
     expireAfter(120);
   };
+  const resize = () => {
+    // Keep tracking momentum. The scroll handler still filters changes to the scroll limit.
+    if (win.innerWidth === viewportWidth) return;
+    viewportWidth = win.innerWidth;
+    reset();
+  };
   const listeners = {
     // A previous scripted scroll can finish just after a new keydown.
     scroll, scrollend: () => { if (!draggingScrollbar && moved) reset(); },
     wheel, keydown, touchstart, touchmove, touchend, touchcancel: touchend,
-    pointerdown, pointerup, pointercancel: pointerup, blur: reset, resize: reset,
+    pointerdown, pointerup, pointercancel: pointerup, blur: reset, resize,
   };
   for (const [type, handler] of Object.entries(listeners)) win.addEventListener(type, handler, { passive: true });
   return {
