@@ -615,15 +615,20 @@ export function parseTxtFile(text, filename = '') {
   text = normalizeVietnamese(text);
   const lines = text.replace(/\r\n/g, "\n").split("\n");
 
-  const isHoangCo = /hoang\s*c[oổ]/i.test(filename) || /hoang\s*c[oổ]/i.test(text.slice(0, 1000));
-  const matcher = isHoangCo ? matchHoangCoHeader : tryMatchChapterHeader;
+  // A mention in the story is insufficient to select the dash-only format.
+  const hasHoangCoHint = /hoang\s*c[oổ]/i.test(filename) || /hoang\s*c[oổ]/i.test(text.slice(0, 1000));
+  const isHoangCo = hasHoangCoHint && lines.some(line => matchHoangCoHeader(line));
+  const explicitChapterHeader = /^\s*(?:chương|chuong)\s+\d+(?:[.-]\d+)?\s*:/i;
+  const matcher = isHoangCo
+    ? line => matchHoangCoHeader(line) || (explicitChapterHeader.test(line) ? tryMatchChapterHeader(line) : null)
+    : tryMatchChapterHeader;
 
   const chaps = [];
   let cur = null;
   let preLines = [];
 
   function commitTxtChapter() {
-    if (cur && cur.lines.length > 0) {
+    if (cur) {
       chaps.push(cur);
     }
     cur = null;
@@ -648,12 +653,13 @@ export function parseTxtFile(text, filename = '') {
   }
   commitTxtChapter();
 
+  // Preserve recognized chapter boundaries even when a chapter has no body.
   const result = chaps.map((c, i) => ({
     title: c.title,
     content: formatChapterContent(c.lines.join("\n")),
     order: i,
     isExtra: !!c.extra,
-  })).filter(c => c.content.trim().length > 0);
+  })).filter(c => chaps.length > 1 || c.content.trim().length > 0);
 
   const description = result.length ? normalizeVietnamese(preLines.join("\n\n").trim()) : "";
   const defaultTitle = filename ? filename.replace(/\.[^/.]+$/, '').trim() : '';
