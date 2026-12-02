@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { PageShell, Card, Button } from '../components/ui/FormKit';
 import { supabase } from '../lib/supabaseClient.js';
-import { performSync, checkFirstSyncCondition, resyncNovel } from '../lib/sync/syncEngine.js';
+import { performSync, checkFirstSyncCondition, compareNovelContent, resyncNovel } from '../lib/sync/syncEngine.js';
 import { getSyncLedger } from '../lib/sync/syncLedger.js';
 import { deleteNovelDB, getChapters } from '../lib/db.js';
 import { removeFromLibrary, getLibrary } from '../lib/storage.js';
@@ -59,7 +59,7 @@ export default function SyncPage() {
 
       const { data: cloudRows, error } = await supabase
         .from('novels')
-        .select('id, title, chapter_count')
+        .select('id, title, chapter_count, content_path, deleted_at')
         .eq('user_id', session.user.id);
 
       if (error) throw error;
@@ -68,25 +68,28 @@ export default function SyncPage() {
       const results = [];
       for (const item of library) {
         const cloudItem = cloudMap.get(item.id);
-        if (!cloudItem) continue;
+        if (!cloudItem || cloudItem.deleted_at) continue;
 
-        let realLocalCount = 0;
+        let realLocalCount = item.chapterCount || item.totalChapters || 0;
+        let cloudCount = cloudItem.chapter_count || 0;
+        let differs = false;
+        let errorMsg = null;
         try {
-          const chs = await getChapters(item.id);
-          realLocalCount = chs.length;
-        } catch {
-          realLocalCount = item.chapterCount || item.totalChapters || 0;
+          const chapters = await getChapters(item.id);
+          realLocalCount = chapters.length;
+          ({ cloudCount, differs } = await compareNovelContent(supabase, session.user.id, cloudItem, chapters));
+        } catch (error) {
+          errorMsg = error.message;
         }
 
-        const cloudCount = cloudItem.chapter_count || 0;
-        if (realLocalCount !== cloudCount) {
+        if (differs || errorMsg) {
           results.push({
             novelId: item.id,
             title: item.title || cloudItem.title || item.id,
             localCount: realLocalCount,
             cloudCount,
-            status: 'idle',
-            errorMsg: null,
+            status: errorMsg ? 'error' : 'idle',
+            errorMsg,
           });
         }
       }

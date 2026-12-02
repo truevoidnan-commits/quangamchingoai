@@ -80,7 +80,16 @@ export async function getNovel(id) {
 
 export async function saveNovel(novel, options = {}) {
   const db = await getDB();
-  await db.put('novels', novel);
+  const tx = db.transaction('novels', 'readwrite');
+  const store = tx.objectStore('novels');
+  const existing = await store.get(novel.id);
+  const next = { ...novel };
+  delete next.chapterDeletions;
+  delete next.chapterEdits;
+  if (existing?.chapterDeletions) next.chapterDeletions = existing.chapterDeletions;
+  if (existing?.chapterEdits) next.chapterEdits = existing.chapterEdits;
+  await store.put(next);
+  await tx.done;
   if (options?.markDirty && !options?.skipDirty && novel?.id) {
     markNovelDirty(novel.id, novel.updatedAt || Date.now(), 'novel_save');
   }
@@ -113,6 +122,62 @@ export async function getChapters(novelId) {
   return index.getAll(IDBKeyRange.bound([novelId, -Infinity], [novelId, Infinity]));
 }
 
+export async function getNovelContentSnapshot(novelId) {
+  const db = await getDB();
+  const tx = db.transaction(['novels', 'chapters']);
+  const [novel, chapters] = await Promise.all([
+    tx.objectStore('novels').get(novelId),
+    tx.objectStore('chapters').index('novelId_order')
+      .getAll(IDBKeyRange.bound([novelId, -Infinity], [novelId, Infinity])),
+  ]);
+  return { exists: Boolean(novel), chapters, deletions: novel?.chapterDeletions || [], edits: novel?.chapterEdits || [] };
+}
+
+export async function applySyncedNovelContent(novelId, before, chapters, deletedIds) {
+  const db = await getDB();
+  const tx = db.transaction(['novels', 'chapters'], 'readwrite');
+  const novels = tx.objectStore('novels');
+  const store = tx.objectStore('chapters');
+  const [novel, current] = await Promise.all([
+    novels.get(novelId),
+    store.index('novelId_order').getAll(IDBKeyRange.bound([novelId, -Infinity], [novelId, Infinity])),
+  ]);
+  if (Boolean(novel) !== before.exists ||
+      JSON.stringify(current) !== JSON.stringify(before.chapters) ||
+      JSON.stringify(novel?.chapterDeletions || []) !== JSON.stringify(before.deletions) ||
+      JSON.stringify(novel?.chapterEdits || []) !== JSON.stringify(before.edits)) {
+    await tx.done;
+    return false;
+  }
+  const currentIds = new Set(current.map(chapter => chapter.id));
+  const occupiedIds = await Promise.all(chapters.filter(chapter => !currentIds.has(chapter.id))
+    .map(chapter => store.get(chapter.id)));
+  if (occupiedIds.some(Boolean)) {
+    await tx.done;
+    throw new Error('Định danh chương đã được dùng trong IndexedDB.');
+  }
+  if (novel) {
+    delete novel.chapterDeletions;
+    delete novel.chapterEdits;
+    novel.chapterCount = chapters.length;
+    novel.totalChapters = chapters.length;
+  }
+  await Promise.all([
+    ...deletedIds.map(id => store.delete(id)),
+    ...chapters.map(chapter => store.put(chapter)),
+    ...(novel ? [novels.put(novel)] : []),
+  ]);
+  await tx.done;
+  return true;
+}
+
+function recordChapterDeletion(novel, chapter) {
+  const deletions = (novel.chapterDeletions || []).filter(entry => entry.id !== chapter.id);
+  const { id, title, content, updatedAt } = chapter;
+  novel.chapterDeletions = [...deletions, { id, title, content, updatedAt }];
+  if (novel.chapterEdits) novel.chapterEdits = novel.chapterEdits.filter(editedId => editedId !== id);
+}
+
 export async function getChapter(id) {
   const db = await getDB();
   return db.get('chapters', id);
@@ -120,10 +185,20 @@ export async function getChapter(id) {
 
 export async function saveChapter(chapter, options = {}) {
   const db = await getDB();
-  await db.put('chapters', chapter);
-  if (!options?.skipDirty && chapter?.novelId) {
-    markNovelDirty(chapter.novelId, Date.now(), 'chapter_edit');
+  if (options?.skipDirty || !chapter?.novelId) {
+    await db.put('chapters', chapter);
+    return;
   }
+  const tx = db.transaction(['novels', 'chapters'], 'readwrite');
+  const novels = tx.objectStore('novels');
+  const novel = await novels.get(chapter.novelId);
+  markNovelDirty(chapter.novelId, Date.now(), 'chapter_edit', { userEdit: true });
+  if (novel && !novel.chapterEdits?.includes(chapter.id)) {
+    novel.chapterEdits = [...(novel.chapterEdits || []), chapter.id];
+    await novels.put(novel);
+  }
+  await tx.objectStore('chapters').put(chapter);
+  await tx.done;
 }
 
 export async function saveChaptersBulk(chapters, options = {}) {
@@ -141,11 +216,17 @@ export async function saveChaptersBulk(chapters, options = {}) {
 export async function deleteChapterDB(id, novelId = null, options = {}) {
   const db = await getDB();
   const tx = db.transaction(['novels', 'chapters'], 'readwrite');
-  await tx.objectStore('chapters').delete(id);
+  const store = tx.objectStore('chapters');
+  const chapter = await store.get(id);
+  novelId ||= chapter?.novelId;
+  const trackDeletion = !options?.skipDirty && chapter?.novelId === novelId && Boolean(novelId);
+  if (trackDeletion) markNovelDirty(novelId, Date.now(), 'chapter_delete', { userEdit: true });
+  await store.delete(id);
 
   if (novelId) {
     const novel = await tx.objectStore('novels').get(novelId);
     if (novel) {
+      if (trackDeletion) recordChapterDeletion(novel, chapter);
       const count = await tx.objectStore('chapters').index('novelId').count(IDBKeyRange.only(novelId));
       novel.chapterCount = count;
       novel.totalChapters = count;
@@ -153,30 +234,28 @@ export async function deleteChapterDB(id, novelId = null, options = {}) {
     }
   }
   await tx.done;
-  if (!options?.skipDirty && novelId) {
-    markNovelDirty(novelId, Date.now(), 'chapter_delete');
-  }
 }
 
 export async function deleteAllChapters(novelId, options = {}) {
   const db = await getDB();
   const tx = db.transaction(['novels', 'chapters'], 'readwrite');
+  const novel = await tx.objectStore('novels').get(novelId);
+  if (!options?.skipDirty && novelId) markNovelDirty(novelId, Date.now(), 'chapter_delete', { userEdit: true });
   const index = tx.objectStore('chapters').index('novelId');
+  const deleted = [];
   let cursor = await index.openCursor(IDBKeyRange.only(novelId));
   while (cursor) {
+    if (novel && !options?.skipDirty) deleted.push(cursor.value);
     await cursor.delete();
     cursor = await cursor.continue();
   }
-  const novel = await tx.objectStore('novels').get(novelId);
   if (novel) {
+    for (const chapter of deleted) recordChapterDeletion(novel, chapter);
     novel.chapterCount = 0;
     novel.totalChapters = 0;
     await tx.objectStore('novels').put(novel);
   }
   await tx.done;
-  if (!options?.skipDirty && novelId) {
-    markNovelDirty(novelId, Date.now());
-  }
 }
 
 /**

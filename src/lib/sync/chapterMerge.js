@@ -91,6 +91,9 @@ export function mergeChapterSets(localChapters = [], cloudChapters = [], options
           ...localCh,
           order: typeof localCh.order === 'number' ? localCh.order : cloudCh.order,
         };
+        if ((Number(cloudCh.updatedAt) || 0) > (Number(localCh.updatedAt) || 0)) {
+          chosen.updatedAt = cloudCh.updatedAt;
+        }
         mergedList.push(chosen);
       } else {
         // Cùng ID nhưng nội dung khác nhau -> Xung đột cần giải quyết
