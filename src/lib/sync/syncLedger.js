@@ -145,8 +145,8 @@ export function getDirtyNovelDetails(novelId) {
   return dirty[novelId] || null;
 }
 
-export function markNovelDirty(novelId, timestamp = Date.now(), reason = 'unknown') {
-  if (_syncBypassDirty || !novelId) return;
+export function markNovelDirty(novelId, timestamp = Date.now(), reason = 'unknown', { userEdit = false } = {}) {
+  if ((_syncBypassDirty && !userEdit) || !novelId) return;
   try {
     const raw = localStorage.getItem(DIRTY_KEY);
     const dirtyMap = raw ? JSON.parse(raw) : {};

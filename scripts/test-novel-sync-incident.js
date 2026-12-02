@@ -1,3 +1,4 @@
+import { mockPublishNovelContent } from './fixtures/novel-content-rpc.mjs';
 /**
  * scripts/test-novel-sync-incident.js
  * 
@@ -185,10 +186,20 @@ try {
           return { data: file, error: null };
         },
         upload: async (path, blob, options = {}) => {
+          if (options.upsert === false && cloudStorage.has(path)) {
+            return { data: null, error: { message: 'Object already exists' } };
+          }
           cloudStorage.set(path, blob);
           return { data: { path }, error: null };
         },
       }),
+    },
+    async rpc(name, params) {
+      if (name !== 'publish_novel_content') throw new Error('Unexpected RPC');
+      return mockPublishNovelContent(params, {
+        actor: userId, find: id => cloudDb.get(id), save: (id, row) => cloudDb.set(id, row),
+        hasObject: path => cloudStorage.has(path),
+      });
     },
     from: (table) => {
       let currentQuery = { table, updates: null, filters: {} };
@@ -196,6 +207,10 @@ try {
         select: () => chain,
         update: (updates) => {
           currentQuery.updates = updates;
+          return chain;
+        },
+        is: (col, val) => {
+          currentQuery.filters[col] = val;
           return chain;
         },
         eq: (col, val) => {
@@ -208,7 +223,9 @@ try {
         },
         then: (resolve) => {
           if (currentQuery.updates && currentQuery.filters.id) {
-            const existing = cloudDb.get(currentQuery.filters.id) || {};
+            const existing = cloudDb.get(currentQuery.filters.id);
+            if (!existing || Object.entries(currentQuery.filters).some(([column, value]) =>
+              (existing[column] ?? null) !== value)) return resolve({ data: [], error: null });
             const updated = { ...existing, ...currentQuery.updates };
             cloudDb.set(currentQuery.filters.id, updated);
             return resolve({ data: [updated], error: null });

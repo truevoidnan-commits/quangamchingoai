@@ -19,8 +19,6 @@ import {
   releaseSyncLock,
   refreshSyncLock,
   SYNC_LOCK_KEY,
-  getContentSyncPoint,
-  recordContentPulled,
   recordContentPushed,
   getCultivationConflictState,
   setCultivationConflictState,
@@ -44,12 +42,11 @@ import {
 import {
   getNovel,
   saveNovel,
-  saveChaptersBulk,
   deleteNovelDB,
 } from '../db.js';
 import {
   backupCultivationState,
-  decompressChapters,
+  cloudNovelContentChanged,
   normalizeTitle,
   checkFirstSyncCondition,
   pushReadingProgressIfNewer,
@@ -537,23 +534,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
           }
         }
 
-        if (tombSuccess) {
-          try {
-            const { error: removeErr } = await client.storage.from('novels').remove([
-              `${userId}/${tombNovelId}.json.gz`,
-              `${userId}/${tombNovelId}.zip`,
-            ]);
-            if (removeErr) {
-              console.warn(`Lỗi xóa storage của truyện "${tombNovelId}":`, removeErr.message);
-              errors.push(`Lỗi xóa storage: ${removeErr.message}`);
-              tombSuccess = false;
-            }
-          } catch (e) {
-            console.warn('Lỗi storage remove:', e.message);
-            errors.push(e.message);
-            tombSuccess = false;
-          }
-        }
+
       }
       if (tombSuccess) {
         removeTombstone(tombNovelId);
@@ -936,8 +917,8 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         });
       } else if (localItem && cloudRow) {
         const localDirty = Boolean(dirty[novelId]);
-        const syncPoint = getContentSyncPoint(ledger, novelId);
-        const cloudContentChanged = (cloudRow.content_updated_at || 0) > syncPoint;
+        const cloudContentChanged = cloudNovelContentChanged(ledger, cloudRow);
+        const countMismatch = (localItem.chapterCount ?? localItem.totalChapters) !== cloudRow.chapter_count;
 
         if (localDirty && cloudContentChanged) {
           heavyTasks.push({
@@ -959,7 +940,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
             title: localItem.title || novelId,
             isHidden: Boolean(localItem.isHidden),
           });
-        } else if (!localDirty && cloudContentChanged) {
+        } else if (cloudContentChanged || countMismatch) {
           heavyTasks.push({
             type: 'pull_changed',
             novelId,
@@ -995,41 +976,6 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         : `Đang tải truyện ${i + 1}/${totalHeavy}: "${task.title}"...`;
 
       setSyncStatus({ state: 'syncing', message: displayMsg });
-
-      if (task.type === 'conflict') {
-        try {
-          refreshSyncLock();
-          const mergeResult = await mergeNovelWithCloud(client, userId, task.novelId, task.cloudRow, ledger);
-          refreshSyncLock();
-          cloudLibraryModified = true;
-          newlyPulledNovels.push(task.novelId);
-          saveSyncLedger(ledger);
-          logSyncEvent({
-            level: 'info',
-            src: syncSource,
-            evt: 'auto_novel_merged',
-            novelId: task.novelId,
-            merged: mergeResult.merged,
-            addedFromCloud: mergeResult.addedFromCloud,
-            addedFromLocal: mergeResult.addedFromLocal,
-            uploaded: mergeResult.uploaded,
-            ms: Date.now() - taskStartTime,
-          });
-          hasAttention = true;
-          if (attentionReason !== 'cultivation_conflict') {
-            attentionReason = 'novel_merged';
-          }
-        } catch (mergeErr) {
-          console.warn('Auto merge novel conflict error:', mergeErr.message);
-          hasAttention = true;
-          if (attentionReason !== 'cultivation_conflict') {
-            attentionReason = 'novel_conflict';
-          }
-          logSyncEvent({ level: 'warn', src: syncSource, evt: 'novel_conflict', novelId: task.novelId, error: mergeErr.message });
-          errors.push(mergeErr.message);
-        }
-        continue;
-      }
 
       if (task.type === 'pull') {
         try {
@@ -1070,16 +1016,20 @@ export async function runAutoSync(customSupabase = null, options = {}) {
           refreshSyncLock();
           const pushRes = await pushNovelToCloud(client, userId, task.novelId, task.localItem, ledger);
           refreshSyncLock();
-          pushedScopes.add('content');
-          pushedScopes.add('library');
-          saveSyncLedger(ledger);
+          if (pushRes.uploaded) {
+            pushedScopes.add('content');
+            pushedScopes.add('library');
+          } else {
+            cloudLibraryModified = true;
+            newlyPulledNovels.push(task.novelId);
+          }
           logSyncEvent({
             level: 'info',
             src: syncSource,
-            evt: 'novel_push',
+            evt: pushRes.uploaded ? 'novel_push' : 'novel_pull',
             novelId: task.novelId,
-            count: task.chapterCount,
-            bytes: pushRes?.bytes,
+            count: pushRes.merged,
+            bytes: pushRes.bytes,
             ms: Date.now() - taskStartTime,
           });
         } catch (e) {
@@ -1089,66 +1039,30 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         continue;
       }
 
-      if (task.type === 'push_dirty') {
-        try {
-          refreshSyncLock();
-          const pushRes = await pushNovelToCloud(client, userId, task.novelId, task.localItem, ledger);
-          refreshSyncLock();
-          pushedScopes.add('content');
-          saveSyncLedger(ledger);
-          logSyncEvent({
-            level: 'info',
-            src: syncSource,
-            evt: 'novel_push',
-            novelId: task.novelId,
-            count: task.chapterCount,
-            bytes: pushRes?.bytes,
-            ms: Date.now() - taskStartTime,
-          });
-        } catch (e) {
-          console.warn('Auto upload novel content error:', e.message);
-          errors.push(e.message);
+      try {
+        const result = await mergeNovelWithCloud(client, userId, task.novelId, task.cloudRow, ledger);
+        cloudLibraryModified = true;
+        newlyPulledNovels.push(task.novelId);
+        if (result.uploaded) pushedScopes.add('content');
+        if (task.type === 'conflict') {
+          hasAttention = true;
+          if (attentionReason !== 'cultivation_conflict') attentionReason = 'novel_merged';
         }
-        continue;
+        logSyncEvent({
+          level: 'info', src: syncSource,
+          evt: task.type === 'conflict' ? 'auto_novel_merged' : result.uploaded ? 'novel_push' : 'novel_pull',
+          novelId: task.novelId, count: result.merged, addedFromCloud: result.addedFromCloud,
+          addedFromLocal: result.addedFromLocal, uploaded: result.uploaded, ms: Date.now() - taskStartTime,
+        });
+      } catch (error) {
+        if (task.type === 'conflict') {
+          hasAttention = true;
+          if (attentionReason !== 'cultivation_conflict') attentionReason = 'novel_conflict';
+        }
+        console.warn('Auto sync novel content error:', error.message);
+        errors.push(error.message);
       }
 
-      if (task.type === 'pull_changed') {
-        try {
-          const { data: blob, error: downloadErr } = await client.storage
-            .from('novels')
-            .download(`${userId}/${task.novelId}.json.gz`);
-          if (downloadErr) throw downloadErr;
-          if (blob) {
-            refreshSyncLock();
-            const rawChapters = await decompressChapters(blob, `${task.novelId}.json.gz`);
-            refreshSyncLock();
-            setSyncBypassDirty(true);
-            try {
-              await saveChaptersBulk(rawChapters, { skipDirty: true });
-            } finally {
-              setSyncBypassDirty(false);
-            }
-            refreshSyncLock();
-            recordContentPulled(ledger, task.novelId, task.cloudRow.content_updated_at);
-            if (!ledger.novels[task.novelId]) ledger.novels[task.novelId] = {};
-            ledger.novels[task.novelId].lastPulledAt = Date.now();
-            saveSyncLedger(ledger);
-            newlyPulledNovels.push(task.novelId);
-            logSyncEvent({
-              level: 'info',
-              src: syncSource,
-              evt: 'novel_pull',
-              novelId: task.novelId,
-              count: rawChapters.length,
-              ms: Date.now() - taskStartTime,
-            });
-          }
-        } catch (e) {
-          console.warn('Auto download novel content error:', e.message);
-          errors.push(e.message);
-        }
-        continue;
-      }
     }
 
     // Lượt bổ sung: Đồng bộ lại tiến độ đọc cho các truyện vừa mới được kéo về ở giai đoạn nặng
@@ -1325,7 +1239,6 @@ export async function quickPushLibraryMetadata(customSupabase = null) {
           title: item.title,
           description: item.description || n?.description || '',
           is_hidden: Boolean(item.isHidden),
-          chapter_count: item.chapterCount || (item.totalChapters || 0),
           updated_at: item.updatedAt,
         };
 

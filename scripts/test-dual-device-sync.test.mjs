@@ -1,3 +1,4 @@
+import { mockPublishNovelContent } from './fixtures/novel-content-rpc.mjs';
 import assert from 'node:assert/strict';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 
@@ -207,6 +208,9 @@ class MockSupabaseClient {
         self.storageBuckets[bucketName] = bucket;
         return {
           async upload(path, blob, options = {}) {
+            if (options.upsert === false && bucket.has(path)) {
+              return { data: null, error: { message: 'Object already exists' } };
+            }
             bucket.set(path, blob);
             return { data: { path }, error: null };
           },
@@ -244,6 +248,10 @@ class MockSupabaseClient {
         builder.filters.push({ col, val, op: 'eq' });
         return builder;
       },
+      is(col, val) {
+        builder.filters.push({ col, val, op: 'is' });
+        return builder;
+      },
       lt(col, val) {
         builder.filters.push({ col, val, op: 'lt' });
         return builder;
@@ -262,6 +270,8 @@ class MockSupabaseClient {
           for (const f of builder.filters) {
             if (f.op === 'lt') {
               rows = rows.filter(([k, r]) => (r[f.col] || 0) < f.val);
+            } else if (f.op === 'is') {
+              rows = rows.filter(([, row]) => (row[f.col] ?? null) === f.val);
             } else {
               rows = rows.filter(([k, r]) => r[f.col] === f.val);
             }
@@ -333,6 +343,15 @@ class MockSupabaseClient {
   }
 
   async rpc(funcName, params) {
+
+    if (funcName === 'publish_novel_content') {
+      const novels = this.tables.novels;
+      const key = id => `${this.userId}:${id}`;
+      return mockPublishNovelContent(params, {
+        actor: this.userId, find: id => novels.get(key(id)), save: (id, row) => novels.set(key(id), row),
+        hasObject: path => this.storageBuckets.novels.has(path),
+      });
+    }
     if (funcName === 'sync_cultivation_occ') {
       const { p_expected_rev, p_state, p_updated_at, p_device_id } = params;
       const uid = this.userId || 'user_123';
@@ -386,7 +405,7 @@ import {
 import {
   syncReadingProgress,
   syncCultivation,
-  pushNovelToCloud,
+  mergeNovelWithCloud,
 } from '../src/lib/sync/syncEngine.js';
 import {
   saveReadingProgress,
@@ -847,7 +866,7 @@ describe('Đồng bộ hai thiết bị (Thiết bị A - Laptop vs Thiết bị
   // =========================================================================
   // CA 8: HAI THIẾT BỊ GHI NỘI DUNG TRUYỆN GẦN NHƯ ĐỒNG THỜI
   // =========================================================================
-  test('Ca 8: Ghi nội dung truyện đồng thời -> File Storage bị ghi đè do thiếu OCC/ETag', async () => {
+  test('Ca 8: Hai thiết bị ghi từ cùng phiên bản giữ được chương của cả hai', async () => {
     // Khởi tạo truyện có 10 chương trên Cloud Storage
     const baseChapters = Array.from({ length: 10 }, (_, i) => ({
       id: `ch_${i + 1}`, novelId: 'nov_sync', chapterNumber: i + 1, title: `Chương ${i + 1}`, content: `Nội dung ${i + 1}`, order: i + 1,
@@ -894,27 +913,35 @@ describe('Đồng bộ hai thiết bị (Thiết bị A - Laptop vs Thiết bị
     // MÔ PHỎNG ĐỒNG THỜI:
     // Cả hai cùng fetch Cloud metadata khi Cloud content_updated_at vẫn là 1000.
     // Cả hai đều thấy: localDirty = true, cloudContentChanged = false.
-    // Cả hai đều xếp task: push_dirty (gọi pushNovelToCloud).
+    const initialVersion = { ...supabaseMock.tables.novels.get('user_123:nov_sync') };
 
     // Thiết bị A push trước:
     devA.activate();
-    await pushNovelToCloud(supabaseMock, 'user_123', 'nov_sync', { title: 'Truyện Đua' });
+    const first = await mergeNovelWithCloud(supabaseMock, 'user_123', 'nov_sync', initialVersion);
+    assert.equal(first.uploaded, true);
+    const firstPath = supabaseMock.tables.novels.get('user_123:nov_sync').content_path;
 
     // Thiết bị B (đã xếp task push_dirty) push tiếp theo:
     devB.activate();
-    await pushNovelToCloud(supabaseMock, 'user_123', 'nov_sync', { title: 'Truyện Đua' });
+    const second = await mergeNovelWithCloud(supabaseMock, 'user_123', 'nov_sync', initialVersion);
+    assert.equal(second.uploaded, true);
 
     // HẬU QUẢ KIỂM TRA:
     // Tải file storage trên Cloud về giải nén
-    const downloadedBlob = (await supabaseMock.storage.from('novels').download('user_123/nov_sync.json.gz')).data;
+    const row = supabaseMock.tables.novels.get('user_123:nov_sync');
+    const bucket = supabaseMock.storage.from('novels');
+    const downloadedBlob = (await bucket.download(row.content_path)).data;
     const finalChaptersOnCloud = await (await import('../src/lib/sync/syncEngine.js')).decompressChapters(downloadedBlob);
 
-    // File Storage chỉ có 11 chương (10 chương gốc + ch_12_B của B).
-    // Chương ch_11_A của Thiết bị A đã bị B ghi đè mất hoàn toàn trên Cloud Storage!
     const hasCh11A = finalChaptersOnCloud.some(c => c.id === 'ch_11_A');
     const hasCh12B = finalChaptersOnCloud.some(c => c.id === 'ch_12_B');
 
     assert.strictEqual(hasCh12B, true, 'Chương 12 của B có trên Cloud');
-    assert.strictEqual(hasCh11A, false, 'Chương 11 của A đã bị ghi đè mất trên Cloud Storage!');
+    assert.strictEqual(hasCh11A, true, 'Chương 11 của A có trên Cloud');
+    assert.equal(row.chapter_count, 12);
+    assert.equal(finalChaptersOnCloud.length, 12);
+    assert.notEqual(row.content_path, firstPath);
+    assert.equal((await bucket.download('user_123/nov_sync.json.gz')).data, blob);
+    assert.ok((await bucket.download(firstPath)).data);
   });
 });

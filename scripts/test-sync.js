@@ -1,3 +1,4 @@
+import { mockPublishNovelContent } from './fixtures/novel-content-rpc.mjs';
 import assert from 'assert';
 
 // -------------------------------------------------------------
@@ -238,10 +239,13 @@ class MockSupabaseClient {
         const bucket = self.storageBuckets[bucketName] || new Map();
         self.storageBuckets[bucketName] = bucket;
         return {
-          async upload(path, blob) {
+          async upload(path, blob, options = {}) {
             self.storageUploadCount++;
             if (self.simulatedErrors.storageUpload || (self.simulatedErrors.errorOnNovelId && path.includes(self.simulatedErrors.errorOnNovelId))) {
               return { data: null, error: new Error('Simulated storage upload error') };
+            }
+            if (options.upsert === false && bucket.has(path)) {
+              return { data: null, error: { message: 'Object already exists' } };
             }
             bucket.set(path, blob);
             return { data: { path }, error: null };
@@ -268,6 +272,20 @@ class MockSupabaseClient {
     };
   }
 
+  async rpc(funcName, params) {
+    if (funcName !== 'publish_novel_content') throw new Error(`Mock does not implement ${funcName}`);
+    const novels = this.tables.novels;
+    const key = id => `${this.userId}:${id}`;
+    const failure = params.p_create
+      ? (this.simulatedErrors.novelsUpsert || this.simulatedErrors.errorOnNovelId === params.p_novel_id)
+      : this.simulatedErrors.novelsUpdate;
+    return mockPublishNovelContent(params, {
+      actor: this.userId, find: id => novels.get(key(id)), save: (id, row) => novels.set(key(id), row),
+      hasObject: path => this.storageBuckets.novels.has(path),
+      failure: failure && 'Simulated novel RPC failure',
+    });
+  }
+
   from(tableName) {
     const table = this.tables[tableName] || new Map();
     this.tables[tableName] = table;
@@ -278,6 +296,7 @@ class MockSupabaseClient {
       selectCols: '*',
       isSingle: false,
       pendingUpdate: null,
+      pendingInsert: null,
 
       select(cols = '*') {
         self.lastSelectColumns[tableName] = cols;
@@ -290,6 +309,14 @@ class MockSupabaseClient {
         if (col === 'id' && self.selectHistory.length > 0) {
           self.selectHistory[self.selectHistory.length - 1].novelId = val;
         }
+        return builder;
+      },
+      is(col, val) {
+        builder.filters.push({ col, val, op: 'is' });
+        return builder;
+      },
+      insert(row) {
+        builder.pendingInsert = row;
         return builder;
       },
       lt(col, val) {
@@ -313,10 +340,22 @@ class MockSupabaseClient {
           if (tableName === 'novels' && self.simulatedErrors.novelsSelect) {
             return resolve({ data: null, error: new Error('Simulated novels select error') });
           }
+          if (builder.pendingInsert) {
+            const row = builder.pendingInsert;
+            const key = `${row.user_id}:${row.id}`;
+            if (table.has(key)) return resolve({ data: null, error: { code: '23505' } });
+            if (self.simulatedErrors.novelsUpsert || self.simulatedErrors.errorOnNovelId === row.id) {
+              return resolve({ data: null, error: new Error('Simulated novels insert error') });
+            }
+            table.set(key, { ...row });
+            return resolve({ data: [row], error: null });
+          }
           let rows = Array.from(table.entries());
           for (const f of builder.filters) {
             if (f.op === 'lt') {
               rows = rows.filter(([k, r]) => (r[f.col] || 0) < f.val);
+            } else if (f.op === 'is') {
+              rows = rows.filter(([, row]) => (row[f.col] ?? null) === f.val);
             } else {
               rows = rows.filter(([k, r]) => r[f.col] === f.val);
             }
@@ -328,7 +367,7 @@ class MockSupabaseClient {
             for (const [k, r] of rows) {
               table.set(k, { ...r, ...builder.pendingUpdate });
             }
-            return resolve({ data: builder.pendingUpdate, error: null });
+            return resolve({ data: rows.map(([, row]) => ({ ...row, ...builder.pendingUpdate })), error: null });
           }
           const selectedColsList = builder.selectCols && builder.selectCols !== '*'
             ? builder.selectCols.split(',').map(c => c.trim())
@@ -533,13 +572,15 @@ await saveChaptersBulk([
 markNovelDirty('nov_1');
 
 // Cloud cũng sửa nội dung
-const cloudContentPath = supabaseMock.tables.novels.get('user_123:nov_1').content_path;
+const cloudContentPath = 'user_123/nov_1.json.gz';
 const updatedCloudChaps = [
   { id: 'ch_1_1', novelId: 'nov_1', chapterNumber: 1, title: 'Chương 1 Sửa Cloud', content: 'Cloud edit', order: 1 },
 ];
 const { blob: cloudBlob } = await compressChapters(JSON.stringify(updatedCloudChaps));
 await supabaseMock.storage.from('novels').upload(cloudContentPath, cloudBlob);
 await supabaseMock.from('novels').update({
+  content_path: cloudContentPath,
+  chapter_count: updatedCloudChaps.length,
   content_updated_at: Date.now() + 10000,
 }).eq('user_id', 'user_123').eq('id', 'nov_1');
 
@@ -576,7 +617,7 @@ removeFromLibrary('nov_1');
 await performSync(supabaseMock);
 const cloudDeletedNov = supabaseMock.tables.novels.get('user_123:nov_1');
 assert(cloudDeletedNov.deleted_at > 0, 'Cloud row phải được gắn deleted_at');
-assert(!supabaseMock.storageBuckets.novels.has(cloudContentPath), 'File nén trong bucket phải bị xóa');
+assert(supabaseMock.storageBuckets.novels.has(cloudContentPath), 'Xóa truyện phải giữ nguyên file đã công bố');
 
 // Giả lập máy 2 (vẫn đang có nov_1)
 mockDB.novels.set('nov_1', { id: 'nov_1', title: 'Truyện Mới 1' });
@@ -815,7 +856,7 @@ assert(dirtyAfterErr['nov_10_err'], 'Dirty flag của nov_10_err KHÔNG được
 const ledgerAfterErr = getSyncLedger();
 assert(!ledgerAfterErr.novels['nov_10_err']?.lastPushedContentAt, 'Ledger KHÔNG được ghi nhận lastPushedContentAt khi gặp lỗi');
 
-// B. Lỗi xóa storage khi xử lý tombstone
+// B. Lỗi công bố tombstone
 supabaseMock.simulatedErrors.storageUpload = false;
 // Giả lập nov_tomb đang có trên cloud
 supabaseMock.tables.novels.set('user_123:nov_tomb', {
@@ -828,16 +869,15 @@ supabaseMock.tables.novels.set('user_123:nov_tomb', {
 supabaseMock.storageBuckets.novels.set('user_123/nov_tomb.json.gz', 'content');
 recordNovelTombstone('nov_tomb', Date.now());
 
-// Bật cờ lỗi storage remove
-supabaseMock.simulatedErrors.storageRemove = true;
+supabaseMock.simulatedErrors.novelsUpdate = true;
 const resErr2 = await performSync(supabaseMock);
 assert.strictEqual(resErr2.success, false);
-assert(resErr2.errors.some(e => e.includes('Simulated storage remove error')), 'Phải bắt lỗi storage remove');
+assert(resErr2.errors.some(e => e.includes('Simulated novels update error')), 'Phải bắt lỗi ghi tombstone');
 const tombstonesAfterErr = getTombstones();
 assert(tombstonesAfterErr['nov_tomb'], 'Tombstone KHÔNG được xóa khi thao tác xóa trên Supabase bị lỗi');
 
 // C. Lỗi upsert tu vi
-supabaseMock.simulatedErrors.storageRemove = false;
+supabaseMock.simulatedErrors.novelsUpdate = false;
 // Thay đổi tu vi cục bộ
 const cultState10 = { realm: 'hoa_than', totalExp: 500000, _rev: 10, readChapterIds: { 'ch_1': 1 } };
 global.localStorage.setItem('tcl_cultivation_state_v3', JSON.stringify(cultState10));
@@ -879,7 +919,7 @@ assert(!getDirtyNovels()['nov_10_err'], 'Dirty flag của nov_10_err phải đư
 // Kiểm tra tombstone nov_tomb đã hoàn tất dọn dẹp
 const cloudTombRow = supabaseMock.tables.novels.get('user_123:nov_tomb');
 assert(cloudTombRow.deleted_at > 0, 'deleted_at của nov_tomb phải được ghi nhận');
-assert(!supabaseMock.storageBuckets.novels.has('user_123/nov_tomb.json.gz'), 'File storage của nov_tomb phải bị xóa');
+assert(supabaseMock.storageBuckets.novels.has('user_123/nov_tomb.json.gz'), 'Tombstone không được xóa file nội dung đã công bố');
 assert(!getTombstones()['nov_tomb'], 'Tombstone nov_tomb cục bộ phải được xóa sạch');
 
 // Kiểm tra tu vi đã lên cloud với _rev = 10
@@ -987,7 +1027,8 @@ assert.strictEqual(dupItem.cloudId, 'cloud_tddt');
 
 // Đảm bảo local_tddt KHÔNG được đẩy lên cloud
 assert(!supabaseMock.tables.novels.has('user_123:local_tddt'), 'Truyện trùng tên local_tddt không được đẩy lên cloud');
-assert(!supabaseMock.storageBuckets.novels.has('user_123/local_tddt.json.gz'), 'Storage không được upload local_tddt');
+assert(![...supabaseMock.storageBuckets.novels.keys()].some(path => path.startsWith('user_123/local_tddt.')),
+  'Storage không được upload bất kỳ phiên bản nào của local_tddt');
 
 // Đảm bảo truyện trên máy không bị tự động xóa
 const localNovelStillExists = await getNovel('local_tddt');
