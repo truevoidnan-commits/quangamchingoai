@@ -133,7 +133,7 @@ export async function getNovelContentSnapshot(novelId) {
   return { exists: Boolean(novel), chapters, deletions: novel?.chapterDeletions || [], edits: novel?.chapterEdits || [] };
 }
 
-export async function applySyncedNovelContent(novelId, before, chapters, deletedIds) {
+export async function applySyncedNovelContent(novelId, before, chapters, deletedIds, { partial = false } = {}) {
   const db = await getDB();
   const tx = db.transaction(['novels', 'chapters'], 'readwrite');
   const novels = tx.objectStore('novels');
@@ -150,21 +150,22 @@ export async function applySyncedNovelContent(novelId, before, chapters, deleted
     return false;
   }
   const currentIds = new Set(current.map(chapter => chapter.id));
-  const occupiedIds = await Promise.all(chapters.filter(chapter => !currentIds.has(chapter.id))
+  const occupiedIds = await Promise.all(chapters.filter(chapter => partial || !currentIds.has(chapter.id))
     .map(chapter => store.get(chapter.id)));
   if (occupiedIds.some(Boolean)) {
     await tx.done;
     throw new Error('Định danh chương đã được dùng trong IndexedDB.');
   }
   if (novel) {
-    delete novel.chapterDeletions;
-    delete novel.chapterEdits;
-    novel.chapterCount = chapters.length;
-    novel.totalChapters = chapters.length;
+    if (!partial) {
+      delete novel.chapterDeletions;
+      delete novel.chapterEdits;
+    }
+    novel.chapterCount = novel.totalChapters = chapters.length + (partial ? current.length : 0);
   }
   await Promise.all([
     ...deletedIds.map(id => store.delete(id)),
-    ...chapters.map(chapter => store.put(chapter)),
+    ...chapters.map(chapter => partial ? store.add(chapter) : store.put(chapter)),
     ...(novel ? [novels.put(novel)] : []),
   ]);
   await tx.done;
