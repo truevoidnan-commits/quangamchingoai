@@ -20,6 +20,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { findDaoAnhDefinition } from '../../lib/daoAnhData';
 import DaoAnhToLinhTangModal from './DaoAnhToLinhTangModal';
+import LinhTangOverview from './LinhTangOverview';
 
 export default function SidePanelInfo({ setTribulationModalData, setBreakthroughModalData }) {
   const navigate = useNavigate();
@@ -249,7 +250,7 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
       {/* ========================================================
           KHỐI THÔNG TIN TIÊN ĐẠO THỐNG NHẤT (3 CHỈ SỐ: TU VI - CHIẾN LỰC - TIÊN TINH CĂN GIỮA)
          ======================================================== */}
-      <div style={{
+      {realm !== 'linh_tang' && <div style={{
         background: 'linear-gradient(135deg, rgba(16, 25, 39, 0.95) 0%, rgba(10, 16, 26, 0.98) 100%)',
         border: '1px solid rgba(255, 204, 0, 0.35)',
         borderRadius: 14,
@@ -333,7 +334,7 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
             </span>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* ========================================================
           1. NGƯNG KHÍ VIEW — HAI CON ĐƯỜNG: LUYỆN THỂ & PHÁP TU & SONG TU
@@ -1930,89 +1931,14 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
       {/* ========================================================
           4. LINH TÀNG VIEW IN SIDE PANEL
          ======================================================== */}
-      {realm === 'linh_tang' && (() => {
-        const linhTangs = cultivation?.linhTangs || [];
-        const openGatesCount = linhTangs.filter(t => t.isGateOpen).length;
-        const thanLinhThaiCount = linhTangs.filter(t => t.type === 'than_tang' && t.isThanLinhThai).length;
-        const totalTM = cultivation?.totalThienMenh || 0;
-        const thienDaoPhoi = cultivation?.inventoryThienDaoPhoi || 0;
-
-        return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{
-              padding: '14px 16px',
-              borderRadius: 12,
-              background: 'linear-gradient(145deg, rgba(14, 30, 50, 0.9) 0%, rgba(5, 12, 22, 0.95) 100%)',
-              border: '1.5px solid rgba(56, 189, 248, 0.4)',
-              boxShadow: '0 4px 20px rgba(56, 189, 248, 0.15)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 13.5, fontWeight: 900, color: '#38bdf8' }}>
-                  LINH TÀNG KỲ
-                </span>
-                <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(56, 189, 248, 0.15)', color: '#7dd3fc', fontWeight: 800 }}>
-                  {openGatesCount}/5 Tàng Môn
-                </span>
-              </div>
-
-              <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.5 }}>
-                <div>✦ Lực Thiên Mệnh: <strong style={{ color: '#38bdf8' }}>{(totalTM || 0).toLocaleString()} TM</strong></div>
-                <div>✦ Thiên Đạo Phôi: <strong style={{ color: '#f59e0b' }}>{thienDaoPhoi}</strong></div>
-                {thanLinhThaiCount > 0 && (
-                  <div style={{ color: '#38bdf8', marginTop: 4, fontWeight: 700 }}>
-                    ✦ Thần Linh Thái: {thanLinhThaiCount} Trọng ({thanLinhThaiCount === 5 ? 'Bán Bộ Uẩn Thần' : `Quy Hư ${thanLinhThaiCount}`})
-                  </div>
-                )}
-              </div>
-
-              <button
-                onClick={() => {
-                  if (setActiveRealmView) setActiveRealmView('linh_tang');
-                }}
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  background: 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
-                  border: 'none',
-                  color: '#fff',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: '0 0 12px rgba(56, 189, 248, 0.35)'
-                }}
-              >
-                Chiêm Ngưỡng 5 Tòa Tàng Môn ➔
-              </button>
-
-              <button
-                onClick={() => setIsLinhTangModalOpen(true)}
-                style={{
-                  width: '100%',
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(56, 189, 248, 0.12)',
-                  border: '1px solid rgba(56, 189, 248, 0.35)',
-                  color: '#7dd3fc',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6
-                }}
-              >
-                <span><Icon name="orb" size={14} /></span>
-                <span>Tùy Chỉnh 5 Đạo Anh Bí Tàng</span>
-              </button>
-            </div>
-          </div>
-        );
-      })()}
+      {realm === 'linh_tang' && (
+        <LinhTangOverview
+          cultivation={cultivation}
+          combatPower={calculatedCombatPower}
+          totalExp={exp}
+          onCustomize={() => setIsLinhTangModalOpen(true)}
+        />
+      )}
 
       {/* ========================================================
           5. NÚT TẢN TU VI (HÓA PHÀM TRÙNG TU)

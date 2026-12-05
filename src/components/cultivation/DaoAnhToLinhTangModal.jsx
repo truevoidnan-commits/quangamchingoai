@@ -1,5 +1,5 @@
 import Icon from '../ui/Icon';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './DaoAnhToLinhTangModal.module.css';
 import { 
@@ -29,18 +29,12 @@ const TIER_LABELS = {
 };
 
 const TIER_COLORS = {
-  than_pham: '#ef4444',
-  THAN_PHAM: '#ef4444',
-  tien_pham: '#f59e0b',
-  TIEN_PHAM: '#f59e0b',
-  cuc_pham: '#eab308',
-  CUC_PHAM: '#eab308',
-  thuong_pham: '#a855f7',
-  THUONG_PHAM: '#a855f7',
-  trung_pham: '#38bdf8',
-  TRUNG_PHAM: '#38bdf8',
-  ha_pham: '#10b981',
-  HA_PHAM: '#10b981',
+  than_pham: '#f0a99e',
+  tien_pham: '#ecc085',
+  cuc_pham: '#e2cc86',
+  thuong_pham: '#c8b3e1',
+  trung_pham: '#a2c8dc',
+  ha_pham: '#a9d6bc',
 };
 
 export default function DaoAnhToLinhTangModal({
@@ -56,9 +50,11 @@ export default function DaoAnhToLinhTangModal({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'unassigned' | 'assigned'
   const modalRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   // Khởi tạo lựa chọn ban đầu
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
 
     // 1. Nếu đang ở mode reassign và đã có linhTangs
@@ -66,7 +62,8 @@ export default function DaoAnhToLinhTangModal({
       const initial = currentLinhTangs.slice(0, 5).map(t => t.sourceDaoAnhId || null);
       setSelectedIds(initial);
       const firstEmpty = initial.findIndex(id => !id);
-      setActiveSlot(firstEmpty !== -1 ? firstEmpty : 0);
+      const firstEditable = currentLinhTangs.findIndex(tang => !tang.isGateOpen);
+      setActiveSlot(firstEmpty !== -1 ? firstEmpty : Math.max(0, firstEditable));
       return;
     }
 
@@ -83,15 +80,38 @@ export default function DaoAnhToLinhTangModal({
   // Phím Escape đóng modal
   useEffect(() => {
     if (!isOpen) return;
+    const previous = document.activeElement;
+    const dialog = modalRef.current;
+    dialog.querySelector('button')?.focus();
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        closeRef.current();
+      }
+      if (e.key === 'Tab') {
+        const controls = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+          .filter(control => control.getClientRects().length);
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (!dialog.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previous?.focus();
+    };
+  }, [isOpen]);
+
+  const isSlotLocked = index => mode === 'reassign' && Boolean(currentLinhTangs[index]?.isGateOpen);
+  const removeSlot = index => {
+    if (isSlotLocked(index)) return;
+    setSelectedIds(ids => ids.map((id, slot) => slot === index ? null : id));
+    setActiveSlot(index);
+  };
 
   // Helper lấy ảnh đại diện của Đạo Anh
   const getDaoAnhArt = (da) => {
@@ -121,26 +141,20 @@ export default function DaoAnhToLinhTangModal({
 
     // Nếu đã được chọn -> Bỏ chọn khỏi vị trí đó
     if (existingIndex !== -1) {
-      if (mode === 'reassign' && currentLinhTangs[existingIndex]?.isGateOpen) {
-        return;
-      }
-      const next = [...selectedIds];
-      next[existingIndex] = null;
-      setSelectedIds(next);
-      setActiveSlot(existingIndex);
+      removeSlot(existingIndex);
       return;
     }
 
     // Nếu chưa được chọn -> Gán vào slot đang active hoặc slot trống đầu tiên
     let targetSlot = activeSlot;
-    if (selectedIds[targetSlot] !== null) {
-      const firstEmpty = selectedIds.findIndex(id => id === null);
+    if (selectedIds[targetSlot] !== null || isSlotLocked(targetSlot)) {
+      const firstEmpty = selectedIds.findIndex((id, index) => id === null && !isSlotLocked(index));
       if (firstEmpty !== -1) {
         targetSlot = firstEmpty;
       }
     }
 
-    if (mode === 'reassign' && currentLinhTangs[targetSlot]?.isGateOpen) {
+    if (isSlotLocked(targetSlot)) {
       return;
     }
 
@@ -149,7 +163,7 @@ export default function DaoAnhToLinhTangModal({
     setSelectedIds(next);
 
     // Tự động nhảy sang slot trống kế tiếp
-    const nextEmpty = next.findIndex((id, idx) => id === null && idx !== targetSlot);
+    const nextEmpty = next.findIndex((id, idx) => id === null && !isSlotLocked(idx));
     if (nextEmpty !== -1) {
       setActiveSlot(nextEmpty);
     }
@@ -157,19 +171,15 @@ export default function DaoAnhToLinhTangModal({
 
   // Gợi ý Top 5 mạnh nhất
   const handleAutoSelectTop5 = () => {
-    const top5 = getProminentDaoAnhs(daoAnhs, 5);
-    const next = [...selectedIds];
-    top5.forEach((da, idx) => {
-      if (mode === 'reassign' && currentLinhTangs[idx]?.isGateOpen) return;
-      if (idx < 5) next[idx] = da.id;
-    });
-    setSelectedIds(next);
+    const lockedIds = selectedIds.filter((id, index) => id && isSlotLocked(index));
+    const suggestions = getProminentDaoAnhs(daoAnhs.filter(da => !lockedIds.includes(da.id)), 5);
+    setSelectedIds(selectedIds.map((id, index) => isSlotLocked(index) ? id : suggestions.shift()?.id ?? null));
   };
 
   // Xóa trắng lựa chọn
   const handleClearAll = () => {
     const next = selectedIds.map((id, idx) => {
-      if (mode === 'reassign' && currentLinhTangs[idx]?.isGateOpen) return id;
+      if (isSlotLocked(idx)) return id;
       return null;
     });
     setSelectedIds(next);
@@ -201,342 +211,174 @@ export default function DaoAnhToLinhTangModal({
     if (onClose) onClose();
   };
 
+
   if (!isOpen) return null;
 
+  const activeDaoAnh = daoAnhs.find(da => da.id === selectedIds[activeSlot]);
+
   return createPortal(
-    <div 
-      className={styles.modalOverlay} 
-      onClick={onClose}
-      role="presentation"
-    >
-      <div 
+    <div className={styles.modalOverlay} onClick={onClose}>
+      <div
         ref={modalRef}
         className={styles.modalCard}
-        onClick={e => e.stopPropagation()}
+        onClick={event => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="assign-modal-title"
       >
-        {/* HEADER */}
-        <div className={styles.modalHeader}>
-          <div className={styles.headerInfo}>
-            <h3 id="assign-modal-title" className={styles.modalTitle}>
-              <Icon name="shield" size={18} />
-              <span>TUYỂN CHỌN 5 ĐẠO ANH HÓA 5 BÍ TÀNG</span>
-            </h3>
-            <p className={styles.modalSubtitle}>
-              Tự tay chọn 5 Tôn Đạo Anh tinh hoa nhất làm nguyên liệu chính đúc nên 5 Cự Tọa Tàng Môn Thức Hải.
-            </p>
+        <header className={styles.modalHeader}>
+          <div>
+            <h2 id="assign-modal-title" className={styles.modalTitle}>Thiết lập Bí Tàng</h2>
+            <p className={styles.modalSubtitle}>Chọn Đạo Anh cho 5 Tàng Môn.</p>
           </div>
-          <button 
-            type="button"
-            className={styles.closeBtn} 
-            onClick={onClose}
-            aria-label="Đóng bảng chọn"
-            title="Đóng (Escape)"
-          >
-            <Icon name="x" size={16} />
+          <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="Đóng bảng chọn">
+            <Icon name="x" size={20} />
           </button>
-        </div>
+        </header>
 
-        {/* BODY */}
         <div className={styles.modalBody}>
-          {/* PHẦN 1: 5 SLOTS BÍ TÀNG */}
-          <div className={styles.slotsSection}>
-            <div className={styles.slotsSectionHeader}>
-              <span className={styles.slotsTitle}>
-                <Icon name="planet" size={15} />
-                5 CỰ TỌA TÀNG MÔN ({assignedCount}/5 ĐÃ CHỌN)
-              </span>
-              <div className={styles.slotsActions}>
-                <button 
-                  type="button"
-                  className={styles.quickActionBtn}
-                  onClick={handleAutoSelectTop5}
-                  title="Gợi ý 5 Đạo Anh phẩm cấp cao nhất"
-                >
-                  <Icon name="bolt" size={13} />
-                  Gợi Ý Top 5 Mạnh Nhất
-                </button>
-                <button 
-                  type="button"
-                  className={styles.clearActionBtn}
-                  onClick={handleClearAll}
-                  title="Gỡ toàn bộ Đạo Anh đang chọn"
-                >
-                  <Icon name="trash" size={13} />
-                  Xóa Hết
-                </button>
-              </div>
+          <section className={styles.slotsSection} aria-label="Năm vị trí Bí Tàng">
+            <div className={styles.sectionHeading}>
+              <h3>Năm Tàng Môn</h3>
+              <span role="status">{assignedCount}/5 đã chọn</span>
             </div>
-
-            {/* 5 Cột tương ứng 5 Tòa */}
             <div className={styles.slotsGrid}>
-              {Array.from({ length: 5 }).map((_, slotIdx) => {
-                const daId = selectedIds[slotIdx];
-                const da = daoAnhs.find(d => d.id === daId);
-                const isActive = activeSlot === slotIdx;
-                const isLocked = mode === 'reassign' && currentLinhTangs[slotIdx]?.isGateOpen;
-                const originName = da ? getLinhTangNameFromDaoAnh(da, slotIdx) : null;
-                const artUrl = getDaoAnhArt(da);
-
-                let cardClass = styles.slotCard;
-                if (isActive) cardClass += ` ${styles.slotCardActive}`;
-                if (isLocked) cardClass += ` ${styles.slotCardLocked}`;
-                if (!da) {
-                  cardClass += ` ${styles.slotCardEmpty}`;
-                  if (isActive) cardClass += ` ${styles.slotCardEmptyActive}`;
-                }
+              {selectedIds.map((id, index) => {
+                const da = daoAnhs.find(item => item.id === id);
+                const locked = isSlotLocked(index);
+                const roman = ROMAN_NUMERALS[index];
+                const name = da ? getLinhTangNameFromDaoAnh(da, index) + ' Bí Tàng' : 'Chưa an bài';
 
                 return (
-                  <div
-                    key={slotIdx}
-                    className={cardClass}
-                    onClick={() => {
-                      if (!isLocked) setActiveSlot(slotIdx);
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Tòa ${ROMAN_NUMERALS[slotIdx]}: ${da ? da.name : 'Chưa an bài'}`}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        if (!isLocked) setActiveSlot(slotIdx);
-                      }
-                    }}
-                  >
-                    <div className={`${styles.slotChip} ${isActive ? styles.slotChipActive : ''}`}>
-                      TÒA {ROMAN_NUMERALS[slotIdx]}
-                      {isLocked && <span style={{ color: '#4ade80', marginLeft: 4 }}>✓</span>}
-                    </div>
-
-                    {da ? (
-                      <>
-                        <div className={styles.slotAvatarRing}>
-                          {artUrl ? (
-                            <img src={artUrl} alt={da.name} className={styles.slotAvatarImg} />
-                          ) : (
-                            <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                              <Icon name="orb" size={24} />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className={styles.slotDaoAnhName}>
-                          {da.name}
-                        </div>
-
-                        {originName && (
-                          <div className={styles.slotOriginTreasury}>
-                            {originName} Bí Tàng
-                          </div>
-                        )}
-
-                        {!isLocked && (
-                          <button
-                            type="button"
-                            className={styles.unassignBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = [...selectedIds];
-                              next[slotIdx] = null;
-                              setSelectedIds(next);
-                              setActiveSlot(slotIdx);
-                            }}
-                            title="Gỡ khỏi slot này"
-                            aria-label={`Gỡ ${da.name} khỏi Tòa ${ROMAN_NUMERALS[slotIdx]}`}
-                          >
-                            <Icon name="x" size={11} />
-                            Gỡ
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className={styles.emptySlotIcon}>
-                          <Icon name="plus" size={18} />
-                        </div>
-                        <div className={styles.emptySlotText}>
-                          {isActive ? 'Đang chọn' : 'Chưa an bài'}
-                        </div>
-                      </>
+                  <div key={roman} className={styles.slot} data-active={index === activeSlot} data-locked={locked}>
+                    <button
+                      type="button"
+                      className={styles.slotBtn}
+                      aria-pressed={index === activeSlot}
+                      aria-label={`Tòa ${roman} — ${name}${locked ? ', đã mở cổng' : ''}`}
+                      onClick={() => setActiveSlot(index)}
+                    >
+                      <span className={styles.slotNumber}>{roman}</span>
+                      <TreasuryThumbnail art={getDaoAnhArt(da)} fallback={da ? 'orb' : 'plus'} />
+                      <span className={styles.slotDescription}>
+                        <strong>{name}</strong>
+                        {da && <small>{locked ? 'Đã mở cổng' : da.name}</small>}
+                      </span>
+                      {locked && <span className={styles.slotLock}><Icon name="lock" size={13} /></span>}
+                    </button>
+                    {da && !locked && (
+                      <button type="button" className={styles.removeBtn} onClick={() => removeSlot(index)} aria-label={`Gỡ ${da.name} khỏi Tòa ${roman}`}>
+                        <Icon name="x" size={15} />
+                      </button>
                     )}
                   </div>
                 );
               })}
             </div>
-          </div>
 
-          {/* PHẦN 2: KHO ĐẠO ANH THỨC HẢI (REPOSITORY) */}
-          <div className={styles.repoSection}>
+            <div className={styles.activeMobile}>
+              <div>
+                <strong>Tòa {ROMAN_NUMERALS[activeSlot]} · {activeDaoAnh ? getLinhTangNameFromDaoAnh(activeDaoAnh, activeSlot) + ' Bí Tàng' : 'Chưa an bài'}</strong>
+                {activeDaoAnh && <small>{isSlotLocked(activeSlot) ? 'Đã mở cổng' : activeDaoAnh.name}</small>}
+              </div>
+              {activeDaoAnh && !isSlotLocked(activeSlot) && (
+                <button type="button" className={styles.clearActionBtn} onClick={() => removeSlot(activeSlot)}>Gỡ</button>
+              )}
+            </div>
+
+            <div className={styles.slotsActions}>
+              <button type="button" className={styles.quickActionBtn} onClick={handleAutoSelectTop5}>
+                <Icon name="bolt" size={15} /> Gợi ý mạnh nhất
+              </button>
+              <button type="button" className={styles.clearActionBtn} onClick={handleClearAll}>
+                <Icon name="trash" size={15} /> Xóa hết
+              </button>
+            </div>
+          </section>
+
+          <section className={styles.repoSection} aria-label="Danh sách Đạo Anh">
+            <div className={styles.sectionHeading}>
+              <h3>Danh sách Đạo Anh</h3>
+              <span>{daoAnhs.length} Đạo Anh</span>
+            </div>
             <div className={styles.repoToolbar}>
               <div className={styles.searchBox}>
-                <Icon name="search" size={15} />
+                <Icon name="search" size={17} />
                 <input
-                  type="text"
-                  className={styles.searchInput}
-                  placeholder="Tìm kiếm Đạo Anh theo tên, phẩm cấp..."
+                  type="search"
+                  placeholder="Tìm theo tên hoặc phẩm cấp"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={event => setSearchQuery(event.target.value)}
                   aria-label="Tìm kiếm Đạo Anh"
                 />
                 {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
-                    aria-label="Xóa tìm kiếm"
-                  >
-                    <Icon name="x" size={14} />
+                  <button type="button" className={styles.closeBtn} onClick={() => setSearchQuery('')} aria-label="Xóa tìm kiếm">
+                    <Icon name="x" size={16} />
                   </button>
                 )}
               </div>
-
-              <div className={styles.filterPills}>
-                <button
-                  type="button"
-                  className={`${styles.filterPill} ${statusFilter === 'all' ? styles.filterPillActive : ''}`}
-                  onClick={() => setStatusFilter('all')}
-                >
-                  Tất cả ({daoAnhs.length})
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.filterPill} ${statusFilter === 'unassigned' ? styles.filterPillActive : ''}`}
-                  onClick={() => setStatusFilter('unassigned')}
-                >
-                  Chưa gán ({daoAnhs.filter(da => !selectedIds.includes(da.id)).length})
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.filterPill} ${statusFilter === 'assigned' ? styles.filterPillActive : ''}`}
-                  onClick={() => setStatusFilter('assigned')}
-                >
-                  Đã gán ({daoAnhs.filter(da => selectedIds.includes(da.id)).length})
-                </button>
+              <div className={styles.filters} aria-label="Lọc trạng thái">
+                {[
+                  ['all', 'Tất cả', daoAnhs.length],
+                  ['unassigned', 'Chưa gán', daoAnhs.filter(da => !selectedIds.includes(da.id)).length],
+                  ['assigned', 'Đã gán', daoAnhs.filter(da => selectedIds.includes(da.id)).length],
+                ].map(([value, label, count]) => (
+                  <button type="button" key={value} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>
+                    {label} <span>{count}</span>
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Grid Đạo Anh kho */}
-            <div className={styles.daoAnhGrid}>
-              {filteredDaoAnhs.length === 0 ? (
-                <div className={styles.emptyRepoState}>
-                  <Icon name="inbox" size={32} />
-                  <p style={{ marginTop: 8 }}>Không tìm thấy Đạo Anh nào phù hợp với bộ lọc.</p>
-                </div>
-              ) : (
-                filteredDaoAnhs.map(da => {
-                  const assignedSlotIndex = selectedIds.indexOf(da.id);
-                  const isAssigned = assignedSlotIndex !== -1;
-                  const isLocked = mode === 'reassign' && isAssigned && currentLinhTangs[assignedSlotIndex]?.isGateOpen;
-                  const artUrl = getDaoAnhArt(da);
-                  const tierColor = TIER_COLORS[da.tier] || '#38bdf8';
-                  const tierLabel = TIER_LABELS[da.tier] || 'Thần Phẩm';
-
-                  let repoClass = styles.repoCard;
-                  if (isAssigned) repoClass += ` ${styles.repoCardAssigned}`;
-                  if (isLocked) repoClass += ` ${styles.repoCardLocked}`;
-
-                  return (
-                    <div
-                      key={da.id}
-                      className={repoClass}
-                      onClick={() => {
-                        if (!isLocked) handleToggleDaoAnh(da);
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`${da.name}, ${tierLabel}, Kiếp ${da.currentKiep || 5}/5${isAssigned ? `, đang an bài tại Tòa ${ROMAN_NUMERALS[assignedSlotIndex]}` : ''}`}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          if (!isLocked) handleToggleDaoAnh(da);
-                        }
-                      }}
-                    >
-                      {/* Thumbnail */}
-                      <div 
-                        className={styles.repoThumbnail}
-                        style={{ borderColor: isAssigned ? '#22c55e' : tierColor }}
-                      >
-                        {artUrl ? (
-                          <img src={artUrl} alt={da.name} className={styles.repoImg} />
-                        ) : (
-                          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <Icon name="orb" size={20} />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Info */}
-                      <div className={styles.repoInfo}>
-                        <div className={styles.repoName}>
-                          {da.name}
-                        </div>
-
-                        <div className={styles.repoMetaRow}>
-                          <span 
-                            className={styles.tierBadge}
-                            style={{
-                              background: `${tierColor}20`,
-                              border: `1px solid ${tierColor}60`,
-                              color: tierColor,
-                            }}
-                          >
-                            {tierLabel}
-                          </span>
-                          <span className={styles.kiepBadge}>
-                            Kiếp {da.currentKiep || 5}/5
-                          </span>
-                        </div>
-
-                        {/* Vị trí gán */}
-                        {isAssigned && (
-                          <div className={styles.assignedStatusTag}>
-                            <Icon name="shield" size={13} />
-                            <span>Đang an bài tại Tòa {ROMAN_NUMERALS[assignedSlotIndex]}</span>
-                            {isLocked && <span style={{ color: '#4ade80' }}>(Đã mở cổng)</span>}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Checkmark icon */}
-                      {isAssigned && (
-                        <div className={styles.checkBadge}>
-                          ✓
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
+            <div className={styles.daoAnhList}>
+              {filteredDaoAnhs.length ? filteredDaoAnhs.map(da => {
+                const assignedSlot = selectedIds.indexOf(da.id);
+                const assigned = assignedSlot !== -1;
+                const locked = assigned && isSlotLocked(assignedSlot);
+                return (
+                  <button
+                    key={da.id}
+                    type="button"
+                    className={styles.repoCard}
+                    aria-pressed={assigned}
+                    disabled={locked}
+                    onClick={() => handleToggleDaoAnh(da)}
+                  >
+                    <TreasuryThumbnail art={getDaoAnhArt(da)} fallback="orb" />
+                    <span className={styles.repoInfo}>
+                      <strong>{da.name}</strong>
+                      <small>
+                        <span style={{ color: TIER_COLORS[da.tier?.toLowerCase()] || '#acbcc1' }}>{TIER_LABELS[da.tier] || 'Thần Phẩm'}</span>
+                        <span>Kiếp {da.currentKiep || 5}/5</span>
+                      </small>
+                    </span>
+                    <span className={styles.repoStatus}>
+                      <Icon name={locked ? 'lock' : assigned ? 'check' : 'plus'} size={15} />
+                      {assigned ? `Tòa ${ROMAN_NUMERALS[assignedSlot]}` : 'Chưa gán'}
+                    </span>
+                  </button>
+                );
+              }) : <p className={styles.emptyRepoState} role="status">Không tìm thấy Đạo Anh phù hợp.</p>}
             </div>
-          </div>
+          </section>
         </div>
 
-        {/* FOOTER */}
-        <div className={styles.modalFooter}>
-          <button 
-            type="button"
-            className={styles.cancelBtn} 
-            onClick={onClose}
-          >
-            Hủy Bỏ
+        <footer className={styles.modalFooter}>
+          <button type="button" className={styles.cancelBtn} onClick={onClose}>Hủy bỏ</button>
+          <button type="button" className={styles.confirmBtn} onClick={handleConfirm} disabled={!isReady}>
+            {mode === 'reassign' ? 'Xác nhận thiết lập' : 'Xác nhận đột phá'}
           </button>
-
-          <button
-            type="button"
-            className={styles.confirmBtn}
-            onClick={handleConfirm}
-            disabled={!isReady}
-          >
-            {mode === 'reassign' 
-              ? `Xác Nhận Thiết Lập 5 Bí Tàng (${assignedCount}/5)`
-              : `Xác Nhận Đột Phá Linh Tàng (${assignedCount}/5)`}
-          </button>
-        </div>
+        </footer>
       </div>
     </div>,
     document.body
+  );
+}
+
+function TreasuryThumbnail({ art, fallback }) {
+  return (
+    <span className={styles.thumbnail} aria-hidden="true">
+      {art ? <img src={art} alt="" /> : <Icon name={fallback} size={17} />}
+    </span>
   );
 }

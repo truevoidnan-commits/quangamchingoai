@@ -58,6 +58,9 @@ export const MAX_ABSORBED_LAMPS = 5;
 // ========================================================
 // HẰNG SỐ LINH TÀNG KỲ (BÍ TÀNG & THẦN TÀNG)
 // ========================================================
+const MIN_LINH_TANG_READING_EXP = 300;
+const MAX_LINH_TANG_READING_EXP = 400;
+const LINH_TANG_PHOI_DROP_RATE = 0.004;
 export const EXP_PER_THIEN_DAO = 50000;          // 50.000 EXP để ngưng tụ/ủ 1 Thiên Đạo
 export const EXP_PER_DI_TIEN_LUU = 50000;        // 50.000 EXP để dệt Hồn Ti mở Thần Linh Thái
 export const THIEN_MENH_PER_THAN_TANG = 10000;   // 10.000 Thiên Mệnh để nạp Thần Huyết Nhục chuyển sang Thần Tàng
@@ -1409,13 +1412,14 @@ export function isGrandCompletion(state) {
 
 /**
  * TÍCH LŨY EXP TU VI KHI ĐỌC TRUYỆN
- * - Mỗi chu kỳ đọc đủ 60s: Nhận ngẫu nhiên 50 - 100 Tu Vi (ở Nguyên Anh: 200 - 300 Tu Vi + 1~3 Điểm Thiên Mệnh).
+ * - Mỗi chu kỳ đọc đủ 60s: nhận 50–100 Tu Vi, 200–300 ở Giả Anh / Nguyên Anh, 300–400 ở Linh Tàng.
  * - Tỉ lệ rơi Thần Vật: Mệnh Đăng (~3.0%), Vật Trấn Áp (~4.5%).
  * - Cơ chế Bảo Hiểm (Pity): Sau 45 chu kỳ liên tiếp chưa rơi đồ, kích hoạt 100% nhận 1 Thần Vật chưa có.
  * - Cơ chế Uẩn Tích Bình Cảnh (storedExp): Khi đạt ngưỡng tối đa của cảnh giới mà chưa đột phá, Tu Vi không bị mất mà uẩn tích lại, xả ra ngay khi phá cảnh thành công!
  */
 export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
   const state = getCultivationState();
+  const isLinhTang = state.realm === 'linh_tang';
   let gainedExp = 0;
 
   if (typeof novelId === 'number') {
@@ -1425,8 +1429,8 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
     state.readChapterIds[key] = Date.now();
     state.chaptersReadCount = Object.keys(state.readChapterIds).length;
     const isAnhRealm = state.realm === 'gia_anh' || state.realm === 'nguyen_anh';
-    const minExp = isAnhRealm ? 200 : 50;
-    const maxExp = isAnhRealm ? 300 : 100;
+    const minExp = isLinhTang ? MIN_LINH_TANG_READING_EXP : (isAnhRealm ? 200 : 50);
+    const maxExp = isLinhTang ? MAX_LINH_TANG_READING_EXP : (isAnhRealm ? 300 : 100);
     gainedExp = Math.floor(Math.random() * (maxExp - minExp + 1)) + minExp;
   }
 
@@ -1486,7 +1490,7 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
   let breakthrough = null;
 
   // Ở GIẢ ANH, NGUYÊN ANH VÀ LINH TÀNG: Mệnh Đăng & Vật Trấn Cung NGỪNG RƠI, thay bằng THIÊN MỆNH & THIÊN ĐẠO PHÔI
-  const isHighRealm = state.realm === 'gia_anh' || state.realm === 'nguyen_anh' || state.realm === 'linh_tang';
+  const isHighRealm = state.realm === 'gia_anh' || state.realm === 'nguyen_anh' || isLinhTang;
 
   if (isHighRealm) {
     // Luôn giữ bộ đếm bảo hiểm ở 0 khi ở cảnh giới cao (không rơi Mệnh Đăng & Vật Trấn Cung)
@@ -1501,8 +1505,9 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
     }
     state.totalThienMenh = (state.totalThienMenh || 0) + droppedTM;
 
-    // 2. Kỳ Ngộ Thiên Đạo Ngoại Lai: ~1.2% xác suất rơi Thiên Đạo Phôi cất túi trữ vật
-    if (Math.random() < 0.012) {
+    // 2. Kỳ Ngộ Thiên Đạo: tỉ lệ riêng cho Linh Tàng, giữ nguyên tỉ lệ ở Giả Anh / Nguyên Anh.
+    const phoiDropRate = isLinhTang ? LINH_TANG_PHOI_DROP_RATE : 0.012;
+    if (Math.random() < phoiDropRate) {
       state.inventoryThienDaoPhoi = (state.inventoryThienDaoPhoi || 0) + 1;
       state.logs.unshift({
         text: ` KỲ NGỘ THIÊN ĐẠO! Cảm ngộ đại đạo chư thiên, thu hoạch được 1 [Thiên Đạo Phôi] cất vào túi trữ vật!`,
@@ -1511,7 +1516,7 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
     }
 
     // 3. Nếu đang ở Linh Tàng Kỳ: Phân bổ Tu Vi đọc truyện vào Dưỡng Đạo hoặc Dị Tiên Lưu
-    if (state.realm === 'linh_tang' && state.linhTangs && state.linhTangs.length > 0) {
+    if (isLinhTang && state.linhTangs?.length) {
       // A. Ưu tiên Thần Tàng đang bật Dị Tiên Lưu chưa đầy
       const diTienLuuTarget = state.linhTangs.find(t => t.type === 'than_tang' && t.isNurturingDiTienLuu && !t.isThanLinhThai);
       if (diTienLuuTarget) {
@@ -1547,6 +1552,11 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
           }
         }
       }
+    }
+
+    if (isLinhTang) {
+      saveCultivationState(state);
+      return { state, gainedExp, gainedThienMenh: droppedTM, convertedToTienTinh: 0, isFirstRead: false, droppedLamp, droppedArtifact, breakthrough };
     }
   } else {
     const allOwnedLamps = [...(state.inventoryLamps || []), ...(state.absorbedLamps || [])];
@@ -4373,43 +4383,6 @@ export function initNextLinhTang(tangIndex, artifactOrName) {
 }
 
 /**
- * Nạp EXP Tu Vi nuôi Thiên Đạo (Dưỡng Đạo) thủ công
- */
-export function feedExpToLinhTang(tangIndex, expAmount) {
-  const state = getCultivationState();
-  const tang = state.linhTangs?.find(t => t.id === tangIndex);
-  if (!tang || !tang.isInitialized) throw new Error('Tòa chưa được khởi tạo.');
-  if (tang.isGateOpen) throw new Error('Tòa này đã hoàn thành Thiên Đạo, Tàng Môn đã mở!');
-
-  if (tangIndex > 1) {
-    const prevTang = state.linhTangs?.find(t => t.id === tangIndex - 1);
-    if (!prevTang || !prevTang.isGateOpen) {
-      throw new Error(`Cần dưỡng tòa thứ ${tangIndex - 1} đạt Viên Mãn (Tàng Môn mở) trước khi bồi dưỡng tòa này!`);
-    }
-  }
-
-  const hasHuyenLo = Boolean(state.assignedHuyenLo?.[tangIndex]);
-  const multiplier = hasHuyenLo ? (1 + HOA_LO_SPEED_BONUS) : 1.0;
-  const effectiveExp = Math.round(expAmount * multiplier);
-
-  tang.exp = Math.min(tang.maxExp || EXP_PER_THIEN_DAO, (tang.exp || 0) + effectiveExp);
-
-  if (tang.exp >= (tang.maxExp || EXP_PER_THIEN_DAO)) {
-    tang.hasThienDao = true;
-    tang.thienDaoName = `${tang.originName || 'Bản Nguyên'} Thiên Đạo`;
-    tang.isGateOpen = true;
-    state.targetLinhTangIndex = Math.min(5, tangIndex + 1);
-    state.logs.unshift({
-      text: `[KHẢI MINH THĂNG TINH] [${tang.name}] đã ngưng tụ thành công [${tang.thienDaoName}], TÀNG MÔN ẦM ẦM MỞ RA!`,
-      time: Date.now()
-    });
-  }
-
-  saveCultivationState(state);
-  return state;
-}
-
-/**
  * Đánh rơi Kiếp của một Đạo Anh xuống bằng với mức Kiếp thấp nhất hiện tại,
  * đồng thời bơm đầy thanh tiến độ (100%) của mức Kiếp mới.
  */
@@ -4539,30 +4512,6 @@ export function toggleDiTienLuu(tangIndex, isNurturing) {
       : `[Dị Tiên Lưu] Đã tạm dừng cho [${tang.name}].`,
     time: Date.now()
   });
-
-  saveCultivationState(state);
-  return state;
-}
-
-/**
- * Nạp EXP Tu Vi vào Dị Tiên Lưu
- */
-export function feedDiTienLuuExp(tangIndex, expAmount) {
-  const state = getCultivationState();
-  const tang = state.linhTangs?.find(t => t.id === tangIndex);
-  if (!tang || tang.type !== 'than_tang' || !tang.isGateOpen) return state;
-  if (tang.isThanLinhThai) return state;
-
-  tang.diTienLuuExp = Math.min(tang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU, (tang.diTienLuuExp || 0) + expAmount);
-  if (tang.diTienLuuExp >= (tang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU)) {
-    tang.isThanLinhThai = true;
-    tang.isNurturingDiTienLuu = false;
-    const totalForms = state.linhTangs.filter(t => t.isThanLinhThai).length;
-    state.logs.unshift({
-      text: `[DỊ TIÊN LƯU ĐẠI THÀNH] [${tang.name}] dệt xong Hồn Ti, giải phóng THẦN LINH THÁI (Tầng thứ ${totalForms})!`,
-      time: Date.now()
-    });
-  }
 
   saveCultivationState(state);
   return state;

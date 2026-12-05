@@ -1,691 +1,263 @@
-/* DaoAnhToLinhTangModal.module.css */
-/* =========================================================================
-   TUYỂN CHỌN 5 ĐẠO ANH HÓA 5 BÍ TÀNG (FROSTED GLASS MODAL)
-   ========================================================================= */
 
 .modalOverlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
-  background: rgba(2, 6, 18, 0.85);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  animation: fadeInOverlay 0.25s ease-out;
-}
-
-@keyframes fadeInOverlay {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  z-index: 99999;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #04090dd9;
 }
 
 .modalCard {
-  width: 100%;
-  max-width: 1080px;
-  max-height: 94vh;
-  display: flex;
-  flex-direction: column;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(4, 11, 22, 0.98) 100%);
-  border: 1px solid rgba(234, 179, 8, 0.35);
-  border-radius: 20px;
-  box-shadow: 
-    0 24px 60px rgba(0, 0, 0, 0.85),
-    0 0 35px rgba(234, 179, 8, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  color: #f1f5f9;
-  font-family: inherit;
+  --ink: #eee9dc;
+  --muted: #a8b4b4;
+  --gold: #d9bc82;
+  --line: #344442;
+  width: min(100%, 940px);
+  max-height: calc(100dvh - 40px);
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  position: relative;
-  animation: zoomInModal 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  border: 1px solid #4f5350;
+  border-radius: 18px;
+  background: #101b20;
+  color: var(--ink);
+  box-shadow: 0 24px 90px #000a;
 }
 
-@keyframes zoomInModal {
-  from { transform: scale(0.96); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
-}
+.modalCard button, .modalCard input { font: inherit; }
+.modalCard button { cursor: pointer; }
+.modalCard button:disabled { cursor: default; }
+.modalCard :focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
-/* =========================================================================
-   HEADER
-   ========================================================================= */
-
-.modalHeader {
+.modalHeader, .modalFooter {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
-  padding: 18px 24px 14px 24px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  position: relative;
-  flex-shrink: 0;
+  gap: 16px;
+  padding: 20px 26px;
+  background: #142327;
 }
+.modalHeader { border-bottom: 1px solid var(--line); }
+.modalTitle { color: var(--ink); font-size: clamp(21px, 3vw, 29px); margin: 0; line-height: 1.24; }
+.modalSubtitle { color: var(--muted); font-size: 13px; margin: 5px 0 0; line-height: 1.5; }
 
-.headerInfo {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.modalTitle {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 900;
-  letter-spacing: 0.8px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: linear-gradient(135deg, #fef08a 0%, #fbbf24 60%, #f59e0b 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  text-shadow: 0 0 20px rgba(245, 158, 11, 0.35);
-}
-
-.modalSubtitle {
-  margin: 0;
-  font-size: 12.5px;
-  color: #94a3b8;
-  line-height: 1.4;
-}
-
-.closeBtn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
-  width: 34px;
-  height: 34px;
+.closeBtn, .removeBtn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
   border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
+  background: transparent;
+  color: var(--muted);
 }
-
-.closeBtn:hover {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
-  transform: scale(1.05);
-}
-
-/* =========================================================================
-   BODY SCROLLABLE CONTENT
-   ========================================================================= */
+.closeBtn:hover, .removeBtn:hover { background: #30403e; color: var(--ink); }
 
 .modalBody {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 16px 22px;
-  gap: 14px;
-  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.2fr);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #4c6462 transparent;
 }
 
-/* Scrollbars */
-.modalBody::-webkit-scrollbar {
-  width: 5px;
-}
-.modalBody::-webkit-scrollbar-track {
-  background: transparent;
-}
-.modalBody::-webkit-scrollbar-thumb {
-  background: rgba(56, 189, 248, 0.25);
-  border-radius: 4px;
-}
-.modalBody::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.45);
-}
+.slotsSection, .repoSection { min-width: 0; padding: 18px 24px; }
+.slotsSection { border-right: 1px solid var(--line); background: #132024; }
+.repoSection { display: flex; flex-direction: column; }
 
-/* =========================================================================
-   PHẦN 1: 5 SLOTS BÍ TÀNG
-   ========================================================================= */
-
-.slotsSection {
-  background: rgba(6, 14, 26, 0.72);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  border-radius: 16px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.4);
-  flex-shrink: 0;
-}
-
-.slotsSectionHeader {
+.sectionHeading {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px 12px;
+  margin: 0 0 12px;
 }
+.sectionHeading h3 { margin: 0; font-size: 16px; line-height: 1.3; color: var(--ink); }
+.sectionHeading > span { font-size: 12px; color: var(--muted); }
+.slotsSection .sectionHeading > span { color: var(--gold); }
 
-.slotsTitle {
-  font-size: 12px;
-  font-weight: 800;
-  color: #38bdf8;
-  letter-spacing: 1px;
-  text-transform: uppercase;
+.slotsGrid { display: grid; gap: 6px; }
+.slot {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-
-.slotsActions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.quickActionBtn {
-  padding: 5px 11px;
-  border-radius: 8px;
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.3);
-  color: #7dd3fc;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.2s ease;
-}
-
-.quickActionBtn:hover {
-  background: rgba(56, 189, 248, 0.25);
-  border-color: #38bdf8;
-  color: #e0f2fe;
-}
-
-.clearActionBtn {
-  padding: 5px 11px;
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #fca5a5;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.2s ease;
-}
-
-.clearActionBtn:hover {
-  background: rgba(239, 68, 68, 0.25);
-  border-color: #ef4444;
-  color: #fee2e2;
-}
-
-/* 5 Cột Slots Grid */
-.slotsGrid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 10px;
-}
-
-.slotCard {
-  border-radius: 14px;
-  padding: 10px 8px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  cursor: pointer;
-  position: relative;
-  min-height: 180px;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(15, 23, 42, 0.7);
-}
-
-.slotCard:hover {
-  border-color: rgba(56, 189, 248, 0.4);
-  transform: translateY(-2px);
-}
-
-.slotCardActive {
-  background: linear-gradient(180deg, rgba(14, 165, 233, 0.22) 0%, rgba(3, 14, 28, 0.95) 100%) !important;
-  border: 1.5px solid #38bdf8 !important;
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.35), inset 0 0 14px rgba(56, 189, 248, 0.15) !important;
-  transform: translateY(-3px);
-}
-
-.slotCardLocked {
-  cursor: not-allowed !important;
-  opacity: 0.85;
-}
-
-.slotCardEmpty {
-  border: 1.5px dashed rgba(255, 255, 255, 0.2);
-  background: rgba(15, 23, 42, 0.35);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-}
-
-.slotCardEmptyActive {
-  border: 1.5px dashed #38bdf8 !important;
-  background: rgba(14, 165, 233, 0.1) !important;
-  box-shadow: 0 0 16px rgba(56, 189, 248, 0.25);
-}
-
-.slotChip {
-  font-size: 10.5px;
-  font-weight: 900;
-  letter-spacing: 1.2px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #94a3b8;
-  margin-bottom: 8px;
-}
-
-.slotChipActive {
-  background: rgba(250, 204, 21, 0.15);
-  border-color: rgba(250, 204, 21, 0.4);
-  color: #fde047;
-}
-
-/* Avatar Tròn Lớn */
-.slotAvatarRing {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  overflow: hidden;
-  border: 2px solid #38bdf8;
-  background: #020617;
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
-  margin-bottom: 8px;
-  flex-shrink: 0;
-}
-
-.slotAvatarImg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.slotDaoAnhName {
-  font-size: 11.5px;
-  font-weight: 800;
-  color: #f8fafc;
-  line-height: 1.35;
-  margin-bottom: 3px;
-  word-break: break-word;
-  width: 100%;
-}
-
-.slotOriginTreasury {
-  font-size: 10px;
-  color: #7dd3fc;
-  font-weight: 700;
-  line-height: 1.25;
-  margin-bottom: 8px;
-}
-
-.unassignBtn {
-  margin-top: auto;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(239, 68, 68, 0.16);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #fca5a5;
-  font-size: 10px;
-  font-weight: 700;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  transition: all 0.2s ease;
-}
-
-.unassignBtn:hover {
-  background: rgba(239, 68, 68, 0.3);
-  border-color: #ef4444;
-  color: #ffffff;
-}
-
-.emptySlotIcon {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px dashed rgba(255, 255, 255, 0.2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #94a3b8;
-  font-size: 18px;
-  margin-bottom: 6px;
-}
-
-.emptySlotText {
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #94a3b8;
-}
-
-/* =========================================================================
-   PHẦN 2: KHO ĐẠO ANH THỨC HẢI (REPOSITORY)
-   ========================================================================= */
-
-.repoSection {
-  flex: 1;
-  min-height: 240px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.repoToolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.searchBox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  min-width: 0;
+  border: 1px solid #2c3d3c;
   border-radius: 10px;
-  padding: 6px 12px;
-  flex: 1;
-  min-width: 220px;
-  max-width: 360px;
-  transition: border-color 0.2s ease;
+  background: #111d21;
 }
-
-.searchBox:focus-within {
-  border-color: #38bdf8;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
-}
-
-.searchInput {
-  background: transparent;
-  border: none;
-  outline: none;
-  color: #f8fafc;
-  font-size: 12.5px;
-  font-family: inherit;
-  width: 100%;
-}
-
-.searchInput::placeholder {
-  color: #64748b;
-}
-
-.filterPills {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.filterPill {
-  padding: 5px 12px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #94a3b8;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.filterPill:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #e2e8f0;
-}
-
-.filterPillActive {
-  background: rgba(14, 165, 233, 0.2) !important;
-  border-color: #38bdf8 !important;
-  color: #7dd3fc !important;
-}
-
-/* Kho Đạo Anh Grid */
-.daoAnhGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 10px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.repoCard {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-  position: relative;
-  transition: all 0.2s ease;
-}
-
-.repoCard:hover {
-  border-color: rgba(56, 189, 248, 0.4);
-  transform: translateY(-2px);
-  background: rgba(20, 30, 52, 0.85);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
-}
-
-.repoCardAssigned {
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.16) 0%, rgba(15, 23, 42, 0.95) 100%) !important;
-  border: 1.5px solid #22c55e !important;
-  box-shadow: 0 0 16px rgba(34, 197, 94, 0.22) !important;
-}
-
-.repoCardLocked {
-  cursor: not-allowed !important;
-  opacity: 0.75;
-}
-
-.repoThumbnail {
-  width: 48px;
-  height: 48px;
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.15);
-  background: #020617;
-  flex-shrink: 0;
-}
-
-.repoImg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.repoInfo {
+.slot[data-active="true"] { border-color: #bc9b62; background: #2b2923; }
+.slotBtn {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.repoName {
-  font-size: 13px;
-  font-weight: 800;
-  color: #f8fafc;
-  line-height: 1.3;
-}
-
-.repoMetaRow {
-  display: flex;
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 23px 33px minmax(0, 1fr) auto;
+  gap: 7px;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
 }
+.slotBtn:hover { background: #ffffff08; }
+.slotNumber { color: var(--gold); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.slotDescription, .activeMobile > div, .repoInfo { min-width: 0; display: grid; gap: 3px; }
+.slotDescription strong, .activeMobile strong, .repoInfo strong { font-size: 13px; line-height: 1.28; overflow-wrap: anywhere; }
+.slotDescription small, .activeMobile small, .repoInfo small { color: var(--muted); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
+.slotLock { display: grid; place-items: center; color: #a6cdbb; }
+.slot .removeBtn { margin-right: 2px; }
+.activeMobile { display: none; }
 
-.tierBadge {
-  font-size: 9.5px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 800;
-  text-transform: uppercase;
+.thumbnail {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  border: 1px solid #3f5250;
+  border-radius: 8px;
+  color: #b7a574;
+  background: #0c171b;
+  overflow: hidden;
 }
+.thumbnail img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 
-.kiepBadge {
-  font-size: 10px;
-  color: #94a3b8;
-  font-weight: 600;
-}
-
-.assignedStatusTag {
-  margin-top: 3px;
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #4ade80;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.checkBadge {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #22c55e;
-  color: #020617;
-  display: flex;
+.slotsActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.quickActionBtn, .clearActionBtn, .cancelBtn, .confirmBtn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-weight: 900;
+  gap: 6px;
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #18272a;
+  color: var(--ink);
+}
+.quickActionBtn { color: #f0d399; border-color: #655b45; }
+.clearActionBtn, .cancelBtn { color: var(--muted); }
+.quickActionBtn:hover, .clearActionBtn:hover, .cancelBtn:hover { background: #2b3c3c; color: var(--ink); }
+
+.repoToolbar { display: grid; gap: 9px; }
+.searchBox {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-left: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0c161a;
+  color: var(--muted);
+}
+.searchBox:focus-within { border-color: var(--gold); }
+.searchBox input {
+  min-width: 0; width: 100%; min-height: 42px;
+  border: 0; color: var(--ink); background: transparent; padding-right: 8px; font-size: 16px;
+}
+.searchBox input::placeholder { color: var(--muted); font-size: 13px; }
+.searchBox input::-webkit-search-cancel-button { display: none; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.filters button {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
   font-size: 12px;
-  flex-shrink: 0;
-  box-shadow: 0 0 8px rgba(34, 197, 94, 0.5);
 }
+.filters button span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.filters button[aria-pressed="true"] { color: #f2d59e; border-color: #8c774e; background: #302b22; }
 
-.emptyRepoState {
-  padding: 30px;
-  text-align: center;
-  color: #64748b;
-  font-size: 13px;
-  grid-column: 1 / -1;
+.daoAnhList { display: grid; gap: 6px; margin-top: 11px; }
+.repoCard {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 58px;
+  gap: 10px;
+  border: 1px solid #2f4140;
+  border-radius: 9px;
+  padding: 7px 9px;
+  background: #152326;
+  color: var(--ink);
+  text-align: left;
 }
-
-/* =========================================================================
-   FOOTER ACTIONS
-   ========================================================================= */
+.repoCard:hover:not(:disabled) { background: #213630; border-color: #66877d; }
+.repoCard[aria-pressed="true"] { background: #1b302c; border-color: #476859; }
+.repoCard:disabled { background: #18282a; }
+.repoInfo small { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.repoStatus {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.repoCard[aria-pressed="true"] .repoStatus { color: #a9d6bc; }
+.emptyRepoState { color: var(--muted); text-align: center; margin: 0; padding: 30px 8px; }
 
 .modalFooter {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 14px 24px;
-  background: rgba(6, 11, 20, 0.7);
-  flex-shrink: 0;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+.modalFooter .confirmBtn {
+  padding-inline: 20px;
+  font-weight: 750;
+  color: #221b11;
+  background: #e4c17b;
+  border-color: #e4c17b;
+}
+.confirmBtn:hover:not(:disabled) { background: #f1d49b; }
+.confirmBtn:disabled { color: #a6adab; background: #293735; border-color: #3d4b49; }
+
+@media (min-width: 701px) {
+  .modalBody { overflow: hidden; }
+  .slotsSection, .daoAnhList { overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #4c6462 transparent; }
+  .repoSection, .daoAnhList { min-height: 0; }
+  .daoAnhList { align-content: start; }
 }
 
-.cancelBtn {
-  padding: 9px 18px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #cbd5e1;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.2s ease;
+@media (max-width: 700px) {
+  .modalOverlay { padding: 8px; }
+  .modalCard { max-height: calc(100dvh - 16px); border-radius: 13px; }
+  .modalHeader, .modalFooter { padding: 12px 13px; gap: 8px; }
+  .modalHeader { align-items: flex-start; }
+  .modalBody { display: block; }
+  .slotsSection, .repoSection { padding: 12px 13px; }
+  .slotsSection { border: 0; border-bottom: 1px solid var(--line); }
+  .slotsGrid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+  .slot { position: relative; }
+  .slotBtn { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 58px; padding: 4px 2px; }
+  .slotBtn .thumbnail { width: 25px; }
+  .slotDescription, .slot .removeBtn { display: none; }
+  .slotLock { position: absolute; top: 5px; right: 4px; }
+  .activeMobile { display: flex; justify-content: space-between; gap: 8px; align-items: center; min-height: 44px; margin-top: 5px; }
+  .slotsActions { margin-top: 5px; }
+  .filters button { min-height: 44px; }
+  .modalFooter .confirmBtn { flex: 1; padding-inline: 8px; }
 }
 
-.cancelBtn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-}
-
-.confirmBtn {
-  padding: 10px 22px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #0284c7 0%, #38bdf8 50%, #f59e0b 100%);
-  border: 1.5px solid #fde047;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 900;
-  cursor: pointer;
-  box-shadow: 0 0 25px rgba(56, 189, 248, 0.5), 0 0 10px rgba(253, 224, 71, 0.35);
-  letter-spacing: 0.5px;
-  transition: all 0.25s ease;
-  flex: 1 1 240px;
-  max-width: 400px;
-  text-align: center;
-}
-
-.confirmBtn:hover:not(:disabled) {
-  box-shadow: 0 0 35px rgba(56, 189, 248, 0.7), 0 0 15px rgba(253, 224, 71, 0.5);
-  transform: translateY(-1px);
-}
-
-.confirmBtn:disabled {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #64748b;
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
-/* =========================================================================
-   RESPONSIVE
-   ========================================================================= */
-
-@media (max-width: 900px) {
-  .slotsGrid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .slotsGrid > div:nth-child(4),
-  .slotsGrid > div:nth-child(5) {
-    grid-column: span 1;
-  }
-}
-
-@media (max-width: 640px) {
-  .modalOverlay {
-    padding: 8px;
-    align-items: flex-end;
-  }
-  .modalCard {
-    max-height: 96vh;
-    border-radius: 20px 20px 0 0;
-  }
-  .modalHeader {
-    padding: 14px 16px;
-  }
-  .modalBody {
-    padding: 12px 14px;
-  }
-  .slotsGrid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-  }
-  .slotsGrid > div:last-child {
-    grid-column: 1 / -1;
-  }
-  .daoAnhGrid {
-    grid-template-columns: 1fr;
-  }
-  .modalFooter {
-    padding: 12px 16px;
-  }
+@media (max-width: 350px) {
+  .modalHeader, .modalFooter, .slotsSection, .repoSection { padding-inline: 10px; }
+  .modalHeader, .slotsSection, .repoSection { padding-block: 9px; }
+  .sectionHeading { margin-bottom: 8px; }
+  .repoCard { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 7px; padding-inline: 7px; }
+  .repoStatus { gap: 3px; font-size: 10px; }
+  .repoStatus svg { width: 13px; height: 13px; }
 }

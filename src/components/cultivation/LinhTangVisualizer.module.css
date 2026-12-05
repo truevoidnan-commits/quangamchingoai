@@ -1,300 +1,115 @@
-/* LinhTangVisualizer.module.css */
-/* =========================================================================
-   LINH TÀNG KỲ · ĐẠI CẢNH THỨC HẢI HỖN ĐỘN & NGŨ ĐẠI CỰ MÔN (AI ART ARCHITECTURE)
-   ========================================================================= */
 
 .container {
+  --vault-ink: #f4efdf;
+  --vault-muted: #bec9cd;
+  --vault-gold: #e4c68d;
   width: 100%;
+  min-width: 0;
   min-height: 100%;
-  height: 100%;
   flex: 1;
-  background-color: #030b14;
-  background-image: url('../../assets/images/bg_linh_tang_bi_tang.webp');
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
-  border-radius: 0;
-  border: none;
-  box-shadow: inset 0 0 100px rgba(0, 0, 0, 0.85);
-  padding: 12px clamp(6px, 1vw, 16px);
   position: relative;
-  overflow: hidden;
-  color: #f1f5f9;
-  font-family: inherit;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  user-select: none;
+  box-sizing: border-box;
+  padding: clamp(16px, 2.6svh, 28px) clamp(13px, 1.3vw, 22px);
+  background:
+    radial-gradient(ellipse at 50% 63%, #3c566d 0%, #263e57 40%, transparent 76%),
+    #172538;
+  color: var(--vault-ink);
+}
+.container::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, #172538 0%, transparent 18%, transparent 82%, #172538 100%),
+    url('../../assets/images/linh_tang/vault-blue-sanctum.webp') center 38% / cover no-repeat;
+  mask-image: linear-gradient(#000 0 70%, transparent 100%);
 }
 
-@media (max-width: 768px) {
-  .container {
-    background-image: url('../../assets/images/bg_linh_tang_bi_tang_mobile.webp');
+.mobileGateTab:focus-visible, .celestialGateEntity:focus-visible { outline: 2px solid #f3d69a; outline-offset: 2px; }
+
+@media (min-width: 1025px) {
+  :global(.cultivation-workspace:not(.focus-mode)):has(.container) > :global(.cultivation-col-left) {
+    flex: 0 0 clamp(217px, 16.3vw, 258px);
+    min-width: 0;
+  }
+  :global(.cultivation-workspace:not(.focus-mode)):has(.container) > :global(.cultivation-col-right) {
+    box-sizing: border-box;
+    flex: 0 0 clamp(242px, 19vw, 320px);
+    min-width: 0;
+    padding-inline: 12px;
   }
 }
 
-/* =========================================================================
-   BACKGROUND COSMIC VOID & DIVINE EYE LAYERS
-   ========================================================================= */
-
-.bgVoidLayer {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.cosmicBg {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: 
-    radial-gradient(circle at 10% 25%, rgba(56, 189, 248, 0.14) 0%, transparent 45%),
-    radial-gradient(circle at 90% 25%, rgba(168, 85, 247, 0.14) 0%, transparent 45%),
-    radial-gradient(circle at 50% 85%, rgba(245, 158, 11, 0.08) 0%, transparent 55%),
-    radial-gradient(circle at 50% 45%, rgba(239, 68, 68, 0.06) 0%, transparent 60%);
-  z-index: 1;
-}
-
-.godEyeOverlay {
-  position: absolute;
-  top: 42%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: min(720px, 94%);
-  max-width: 100%;
-  height: 440px;
-  background-size: cover;
-  background-position: center;
-  border-radius: 50%;
-  filter: blur(1px);
-  opacity: 0.24;
-  mix-blend-mode: screen;
-  pointer-events: none;
-  animation: eyePulse 12s ease-in-out infinite alternate;
-  z-index: 1;
-  mask-image: radial-gradient(ellipse at center, rgba(0,0,0,1) 15%, transparent 70%);
-  -webkit-mask-image: radial-gradient(ellipse at center, rgba(0,0,0,1) 15%, transparent 70%);
-}
-
-@keyframes eyePulse {
-  0% { transform: translate(-50%, -50%) scale(0.96); opacity: 0.18; }
-  50% { transform: translate(-50%, -50%) scale(1.04); opacity: 0.28; }
-  100% { transform: translate(-50%, -50%) scale(0.96); opacity: 0.18; }
-}
-
-.astralFloorRing {
-  position: absolute;
-  bottom: -240px;
-  left: 50%;
-  transform: translateX(-50%) rotateX(70deg);
-  width: min(1040px, 96%);
-  max-width: 100%;
-  height: min(1040px, 96%);
-  border-radius: 50%;
-  border: 1.5px dashed rgba(56, 189, 248, 0.25);
-  box-shadow: 0 0 80px rgba(56, 189, 248, 0.14), inset 0 0 80px rgba(168, 85, 247, 0.14);
-  pointer-events: none;
-  animation: ringRotate 80s linear infinite;
-  z-index: 1;
-}
-
-@keyframes ringRotate {
-  from { transform: translateX(-50%) rotateX(70deg) rotate(0deg); }
-  to { transform: translateX(-50%) rotateX(70deg) rotate(360deg); }
-}
-
-/* =========================================================================
-   TOP CONTROL BAR (TÁCH BIỆT KHỎI SÂN KHẤU ĐỂ KHÔNG CHÈN NGANG GÂY MÉO 5 TÒA)
-   ========================================================================= */
-
-.topControlBar {
-  position: relative;
-  z-index: 10;
-  width: 100%;
-  max-width: min(1380px, 94vw);
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 0 8px 10px 8px;
-  margin-bottom: 2px;
-}
-
-.reassignBtn {
-  padding: 6px 14px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.25) 0%, rgba(3, 105, 161, 0.45) 100%);
-  border: 1.5px solid rgba(56, 189, 248, 0.5);
-  color: #7dd3fc;
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.2);
-  transition: all 0.2s ease;
-}
-
-.reassignBtn:hover {
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.4) 0%, rgba(3, 105, 161, 0.6) 100%);
-  border-color: #38bdf8;
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.4);
-  transform: translateY(-1px);
-}
-
-/* =========================================================================
-   SÂN KHẤU 5 CỰ TỌA TÀNG MÔN BỀ THẾ (FULL HEIGHT PANTHEON)
-   ========================================================================= */
-
 .pantheonStage {
   position: relative;
-  z-index: 5;
   width: 100%;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  padding: 2px 0 6px 0;
-  container-type: size;
-}
-
-.gatesRow {
-  display: flex;
-  justify-content: center;
-  align-items: flex-end;
-  gap: clamp(6px, 1vw, 16px);
-  width: 100%;
-  max-width: 100%;
-  flex: 1;
-  min-height: 0;
-}
-
-.celestialGateEntity {
-  flex: 1 1 0;
-  max-width: clamp(180px, 18.5cqw, 255px);
+  max-width: 1320px;
   min-width: 0;
-  height: clamp(450px, 86cqh, 820px);
+}
+.gatesRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  gap: clamp(12px, 1.35vw, 22px);
+  width: 100%;
+}
+.celestialGateEntity {
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  cursor: pointer;
   position: relative;
-  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), filter 0.35s ease;
+  cursor: pointer;
+  border-radius: 44% 44% 10px 10px / 12% 12% 10px 10px;
+  background: linear-gradient(160deg, #2a4257, #17283c 72%);
+  border: 1px solid #b8d4e04a;
+  box-shadow: 0 14px 27px #0a172879;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
 }
-
-.celestialGateEntity:hover {
-  transform: translateY(-12px);
-  filter: drop-shadow(0 15px 35px rgba(56, 189, 248, 0.45));
+.celestialGateEntity:hover, .selectedGateEntity {
+  border-color: #efd197;
+  box-shadow: 0 14px 28px #0b172a88, 0 0 0 1px #e4c78a38;
 }
-
-.selectedGateEntity {
-  transform: translateY(-16px) scale(1.025);
-  filter: drop-shadow(0 20px 45px rgba(56, 189, 248, 0.65));
-}
-
-.centerGateEntity {
-  flex: 1.06 1.06 0;
-  max-width: clamp(195px, 20cqw, 275px);
-  height: clamp(475px, 91cqh, 860px);
-  z-index: 4;
-}
-
-/* KHUNG VÒM CỔNG TRỜI */
 .gateArchFrame {
   width: 100%;
-  flex: 1;
+  height: clamp(300px, 62svh, 666px);
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  border-radius: 95px 95px 12px 12px;
-  padding: 4px;
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.9) 100%);
-  border: 1.5px solid rgba(56, 189, 248, 0.4);
-  box-shadow: 
-    0 12px 30px rgba(0, 0, 0, 0.7),
-    inset 0 0 25px rgba(56, 189, 248, 0.12);
+  box-sizing: border-box;
+  padding: 0;
+  background: #192e44;
+  border: 1px solid #a1c2d247;
+  border-radius: 44% 44% 3px 3px / 15% 15% 3px 3px;
   overflow: hidden;
-  transition: all 0.3s ease;
 }
-
-.gateArchFrameThanTang {
-  border-color: rgba(245, 158, 11, 0.6);
-  background: linear-gradient(180deg, rgba(40, 15, 22, 0.75) 0%, rgba(20, 8, 12, 0.95) 100%);
-  box-shadow: 
-    0 12px 30px rgba(0, 0, 0, 0.8),
-    inset 0 0 30px rgba(245, 158, 11, 0.18);
-}
-
-/* VIỀN HÀO QUANG KHI LÀ THẦN THÁI (SANG TRỌNG, KHÔNG DÙNG CSS ĐỨT ĐOẠN) */
-.gateArchFrameThanThai {
-  border-color: #fbbf24 !important;
-  background: linear-gradient(180deg, rgba(50, 18, 25, 0.8) 0%, rgba(20, 8, 12, 0.95) 100%) !important;
-  box-shadow: 
-    0 0 35px rgba(245, 158, 11, 0.55),
-    0 14px 40px rgba(0, 0, 0, 0.85),
-    inset 0 0 35px rgba(245, 158, 11, 0.25) !important;
-}
-
-.gateArchFrameUninit {
-  border: 1px dashed rgba(148, 163, 184, 0.3);
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.35) 0%, rgba(8, 14, 26, 0.55) 100%);
-  opacity: 0.65;
-}
-
-.gateArchFrameCanOpen {
-  border: 1.5px solid rgba(56, 189, 248, 0.6);
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.65) 0%, rgba(14, 34, 61, 0.8) 100%);
-  opacity: 0.95;
-  animation: canOpenPulse 3s ease-in-out infinite;
-}
-
-@keyframes canOpenPulse {
-  0%, 100% { box-shadow: 0 0 15px rgba(56, 189, 248, 0.2); }
-  50% { box-shadow: 0 0 32px rgba(56, 189, 248, 0.55); }
-}
-
+.gateArchFrameThanTang { border-color: #d0b67d91; }
+.gateArchFrameThanThai { border-color: #ead39b9e; }
+.gateArchFrameUninit { border-color: #8e9d9c; }
+.gateArchFrameCanOpen { border-color: #bdcaaf; }
 .portalArtCanvas {
   position: relative;
+  display: grid;
+  place-items: center;
   width: 100%;
   height: 100%;
-  border-radius: 90px 90px 8px 8px;
+  min-height: 0;
   overflow: hidden;
-  background: #020617;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border-radius: inherit;
+  background: #162a3b;
 }
-
-.portalArtImage {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  transition: transform 0.5s ease, filter 0.5s ease;
-}
-
-.celestialGateEntity:hover .portalArtImage {
-  transform: scale(1.06);
-  filter: brightness(1.12);
-}
-
-.artVignetteOverlay {
+.portalArtImage { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: center; }
+.artVignetteOverlay, .artVignetteOverlayThanTang {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, transparent 40%, rgba(2, 6, 23, 0.75) 100%),
-              linear-gradient(180deg, transparent 60%, rgba(2, 6, 23, 0.9) 100%);
-}
-
-.artVignetteOverlayThanTang {
-  background: radial-gradient(circle at 50% 50%, transparent 40%, rgba(20, 5, 10, 0.75) 100%),
-              linear-gradient(180deg, transparent 60%, rgba(15, 3, 7, 0.9) 100%);
+  background: linear-gradient(180deg, transparent 83%, #192d43b3 100%);
 }
 
 .closedGateChainsLayer {
@@ -448,61 +263,52 @@
    ========================================================================= */
 
 .gateLabelBlock {
+  box-sizing: border-box;
   width: 100%;
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  margin-top: 8px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: rgba(11, 15, 28, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  gap: 4px;
+  padding: 10px 5px;
 }
 
 .gateTierIndex {
   font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 1.5px;
-  color: #e2e8f0;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
-  margin-bottom: 3px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--vault-gold);
 }
 
 .gateMainName {
-  font-size: 13.5px;
-  font-weight: 800;
-  color: #ffffff;
-  line-height: 1.35;
-  min-height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 6px;
+  font-size: clamp(13px, 1.05vw, 17px);
+  font-weight: 700;
+  color: var(--vault-ink);
+  line-height: 1.3;
   text-align: center;
-  word-break: break-word;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95);
+  overflow-wrap: anywhere;
 }
 
+.gateSource { color: var(--vault-muted); font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
+.container .stateTextProgress, .container .stateTextLocked { color: var(--vault-muted); }
+.container .typePillThanTang, .container .typePillThanThai { color: #6d4718; background: #eedbb1; text-shadow: none; }
+.container .typePillLocked { color: #4d534a; background: #e4dbca; }
+
 .gateMainNameGold {
-  color: #fbbf24;
-  text-shadow: 0 0 10px rgba(251, 191, 36, 0.5);
+  color: #f3d093;
 }
 
 .gateMainNameLocked {
-  color: #94a3b8;
+  color: var(--vault-muted);
   font-weight: 700;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
 }
 
 .gateBadgesRow {
   display: flex;
   justify-content: center;
   align-items: center;
-  margin-bottom: 6px;
+  margin-top: auto;
 }
 
 /* 1 HUY HIỆU DUY NHẤT CÂN ĐỐI */
@@ -512,9 +318,9 @@
   letter-spacing: 0.5px;
   padding: 2.5px 10px;
   border-radius: 5px;
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: #1a3432;
+  color: #bdd7ce;
+  border: 1px solid #4e6d64;
 }
 
 .typePillThanTang {
@@ -684,7 +490,7 @@
 .miniArchImg {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .altarHeaderMeta {
@@ -1015,7 +821,7 @@
   border-radius: 50%;
   border: 1px solid rgba(56, 189, 248, 0.5);
   box-shadow: 0 0 15px rgba(56, 189, 248, 0.3);
-  object-fit: cover;
+  object-fit: contain;
   margin-bottom: 8px;
 }
 
@@ -1076,158 +882,58 @@
   display: none;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
+
   .container {
-    padding: 8px 4px 16px 4px;
-    min-height: calc(100vh - 46px);
+    min-height: 100%;
     justify-content: flex-start;
-    border-radius: 0;
-    border-left: none;
-    border-right: none;
+    padding: 16px 0 19px;
+    gap: 10px;
   }
-
-  /* Thụt lề 46px bên trái để tránh nút quay lại tròn đè lên chữ VŨ TRỤ THỨC HẢI */
-  .topControlBar {
-    flex-direction: row;
-    justify-content: flex-end;
-    align-items: center;
-    padding: 0 8px 8px 8px;
-    margin-bottom: 2px;
-  }
-
-  .reassignBtn {
-    justify-content: center;
-    font-size: 11.5px;
-    padding: 6.5px 12px;
-  }
-
-  .pantheonStage {
-    width: 100%;
-    padding: 2px 0 8px 0;
-    position: relative;
-    overflow: hidden;
-  }
-
-  /* THANH CHỌN 5 TÒA CÂN ĐỐI 100% GIỮA MÀN HÌNH, KHÔNG BỊ LỆCH */
+  .container::before { inset: 0 0 13%; }
   .mobileNavigatorBar {
-    display: grid !important;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 6px;
-    width: calc(100% - 16px);
-    max-width: 380px;
-    margin: 0 auto 10px auto;
-    padding: 0;
-    z-index: 10;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+    margin: 0 12px 11px;
   }
-
   .mobileGateTab {
-    background: rgba(15, 23, 42, 0.85);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 8px;
-    padding: 6px 2px;
-    color: #94a3b8;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    display: grid;
+    place-content: center;
     gap: 2px;
+    padding: 2px;
+    border: 1px solid #947e5e;
+    border-radius: 7px;
     cursor: pointer;
-    font-size: 10.5px;
-    font-weight: 800;
-    transition: all 0.2s ease;
+    color: #f2ecd8;
+    background: #263d50;
   }
-
-  .mobileGateTabRoman {
-    letter-spacing: 0.5px;
-    font-size: 10px;
-    font-weight: 900;
-  }
-
-  .mobileGateStatusDotOpen {
-    font-size: 8.5px;
-    color: #4ade80;
-  }
-
-  .mobileGateStatusDotLocked {
-    font-size: 9px;
-    opacity: 0.55;
-  }
-
-  .mobileGateTabSelected {
-    background: linear-gradient(180deg, rgba(14, 165, 233, 0.35) 0%, rgba(2, 6, 23, 0.95) 100%);
-    border-color: #38bdf8;
-    color: #38bdf8;
-    box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
-    transform: translateY(-1px);
-  }
-
-  .mobileGateTabSelectedGold {
-    background: linear-gradient(180deg, rgba(245, 158, 11, 0.4) 0%, rgba(30, 8, 14, 0.95) 100%);
-    border-color: #f59e0b;
-    color: #fbbf24;
-    box-shadow: 0 0 14px rgba(245, 158, 11, 0.55);
-    transform: translateY(-1px);
-  }
-
-  /* KHUNG CỔNG THUÔN CAO BỀ THẾ CHUẨN CỰ MÔN KHAI THIÊN */
+  .mobileGateTabRoman { font-size: 10px; font-weight: 700; white-space: nowrap; }
+  .gateOpenStatus { font-size: 10px; color: #8fd4ae; }
+  .mobileGateTabSelected .gateOpenStatus, .mobileGateTabSelectedGold .gateOpenStatus { color: #285944; }
+  .gateClosedStatus { font-size: 10px; color: #bac9ce; }
+  .mobileGateTabSelected .gateClosedStatus, .mobileGateTabSelectedGold .gateClosedStatus { color: #515749; }
+  .mobileGateTabSelected, .mobileGateTabSelectedGold { color: #202d39; border-color: #ead09a; background: #e5d0a0; }
   .gatesRow {
+    --gate-width: min(72vw, 265px);
     display: flex;
-    justify-content: flex-start;
-    align-items: center;
-    gap: 16px;
-    width: 100%;
+    align-items: flex-start;
+    gap: 12px;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
-    padding: 4px 8vw 16px 8vw;
-    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    box-sizing: border-box;
+    padding: 1px max(0px, calc((100% - var(--gate-width)) / 2)) 8px;
     scrollbar-width: none;
   }
-
-  .gatesRow::-webkit-scrollbar {
-    display: none;
-  }
-
-  .celestialGateEntity {
-    flex: 0 0 84vw;
-    max-width: 340px;
-    min-width: 280px;
-    height: clamp(520px, 64vh, 660px);
-    scroll-snap-align: center;
-    transition: transform 0.3s ease, filter 0.3s ease;
-  }
-
-  .centerGateEntity {
-    max-width: 340px;
-    height: clamp(520px, 64vh, 660px);
-  }
-
-  .gateArchFrame {
-    border-radius: 130px 130px 16px 16px;
-    border-width: 2px;
-    box-shadow: 
-      0 18px 45px rgba(0, 0, 0, 0.85),
-      inset 0 0 35px rgba(56, 189, 248, 0.2);
-  }
-
-  .portalArtCanvas {
-    border-radius: 125px 125px 12px 12px;
-  }
-
-  .gateLabelBlock {
-    margin-top: 6px;
-    width: 100%;
-  }
-
-  .gateTierIndex {
-    font-size: 10px;
-    margin-bottom: 2px;
-  }
-
-  .gateMainName {
-    font-size: 14px;
-    min-height: 24px;
-    margin-bottom: 3px;
-  }
+  .gatesRow::-webkit-scrollbar { display: none; }
+  .celestialGateEntity { flex: 0 0 var(--gate-width); scroll-snap-align: center; }
+  .gateArchFrame { height: auto; aspect-ratio: 4 / 5; }
+  .portalArtImage { object-fit: contain; }
+  .gateLabelBlock { padding-inline: 8px; }
+  .gateBadgesRow { margin-top: 3px; }
 
   .modalCard {
     padding: 18px 14px;
@@ -1336,4 +1042,108 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 10px;
+}
+
+.detailDialog {
+  --altar-ink: #f2ebdc;
+  --altar-muted: #bdccd9;
+  --altar-gold: #ebcf96;
+  --altar-rule: #708aa34c;
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(890px, calc(100% - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #8e9daf79;
+  border-radius: 18px;
+  background: #1c2d41;
+  color: var(--altar-ink);
+  box-shadow: 0 24px 75px #090e19ba;
+}
+.detailDialog[open] { display: grid; grid-template-rows: auto minmax(0,1fr); }
+.detailDialog::backdrop { background: #111c2dc4; }
+.detailDialog :focus-visible { outline: 2px solid var(--altar-gold); outline-offset: 2px; }
+.detailHeader {
+  display: grid;
+  grid-template-columns: 76px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 17px;
+  padding: 16px 23px;
+  border-bottom: 1px solid var(--altar-rule);
+  background: radial-gradient(ellipse at 5% 10%, #3c566c, transparent 68%), #22354b;
+}
+.detailArtwork {
+  width: 76px; height: 108px; display: block; object-fit: contain;
+  border: 1px solid #bdab7f88; border-radius: 30px 30px 5px 5px; background: #132338;
+}
+.detailIdentity { min-width: 0; overflow-wrap: anywhere; }
+.detailIdentity h2 { font-size: clamp(20px,3vw,31px); line-height: 1.14; margin: 4px 0 7px; color: var(--altar-ink); }
+.detailIdentity p { margin: 0; color: var(--altar-muted); font-size: 13px; }
+.detailIdentity .detailKicker { color: var(--altar-gold); letter-spacing: .065em; text-transform: uppercase; font-size: 10px; font-weight: 700; }
+.detailIdentity strong { color: var(--altar-ink); }
+.detailBadges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.detailBadges span { padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; color: #ebcda2; background: #473f3b; }
+.detailBadges span[data-state="complete"] { color: #bce0cc; background: #2a4848; }
+.detailClose {
+  display: grid; place-items: center; align-self: start; min-width: 44px; height: 44px;
+  background: #283d53; color: var(--altar-ink); border: 1px solid var(--altar-rule); border-radius: 8px; cursor: pointer;
+}
+.detailClose:hover { background: #3b5168; }
+.detailBody {
+  min-width: 0; overflow: auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start;
+  gap: 0 22px; padding: 0 23px 14px;
+}
+.detailBody > .altarSection {
+  min-width: 0; padding: 15px 0 12px; margin: 0;
+  border: 0; border-radius: 0; background: none;
+}
+.detailBody > .altarSection:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--altar-rule); }
+.detailBody .altarSectionTitle {
+  color: var(--altar-ink); letter-spacing: 0; font-size: 15px; line-height: 1.3; margin-bottom: 9px;
+}
+.detailBody .altarSectionTitle span { display: flex; align-items: center; gap: 7px; }
+.detailBody .altarSectionTitle svg { flex: none; color: var(--altar-gold); }
+.detailDescription, .detailCondition { font-size: 13px; line-height: 1.46; margin: 0 0 9px; color: var(--altar-muted); }
+.detailCondition { padding: 10px 12px; border-left: 2px solid #c6a477; color: #ead4b6; background: #39363b; }
+.detailProgressCaption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; font-size: 12px; color: var(--altar-muted); }
+.detailProgressCaption span:first-child { color: var(--altar-gold); }
+.detailBody .pedestalProgressTrack { border: 0; background: #101f32; border-radius: 6px; }
+.detailBody .pedestalProgressBar { background: linear-gradient(90deg,#8faebb,#bfdedc); box-shadow: none; }
+.detailBody .pedestalProgressBarGold { background: linear-gradient(90deg,#b89153,#f3d392); }
+.detailBody .sealCard, .detailBody .lampActiveCard, .detailBody .convertCard {
+  border: 0; box-shadow: none; background: #23394a; border-radius: 7px;
+  padding: 9px 11px; gap: 8px; flex-wrap: wrap;
+}
+.detailBody .sealCard { border-left: 2px solid #8bbba4; }
+.detailBody .sealIcon, .detailBody .sealStatusText { color: #bbdecc; }
+.detailBody .sealThienDaoName, .detailBody .lampActiveDesc, .detailBody .convertCardCost { color: var(--altar-muted); }
+.detailBody .lampActiveName, .detailBody .convertCardTitle { color: var(--altar-ink); }
+.detailBody .altarActionRow { gap: 6px; margin-top: 9px; }
+.detailBody button {
+  min-height: 42px; padding: 6px 10px; border-radius: 6px;
+  border: 1px solid #8297aa75; background: #2b4357; color: #edf1ed;
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+  line-height: 1.3; box-shadow: none;
+}
+.detailBody button:hover:not(:disabled) { background: #405b70; box-shadow: none; transform: none; }
+.detailBody .goldBtn { color: #2a241b; background: #e6c684; border-color: #eccd91; }
+.detailBody .goldBtn:hover:not(:disabled) { background: #f0d59e; }
+.detailBody .dangerBtn, .detailBody .unassignBtn { background: #2d3d50; color: #e2cead; }
+.detailBody button:disabled { color: #b1bdc8; background: #243346; border-color: #687b8c60; opacity: 1; cursor: not-allowed; }
+.detailBody .lampPickerGrid { grid-template-columns: repeat(auto-fit,minmax(min(100%,135px),1fr)); }
+@media (max-width: 680px) {
+  .detailDialog { width: calc(100% - 12px); max-height: calc(100dvh - 12px); border-radius: 12px; }
+  .detailHeader { grid-template-columns: 49px minmax(0,1fr) auto; padding: 11px 10px; gap: 8px; }
+  .detailArtwork { width: 49px; height: 72px; border-radius: 19px 19px 4px 4px; }
+  .detailIdentity p { font-size: 12px; }
+  .detailIdentity .detailKicker { font-size: 9px; }
+  .detailBody { padding: 0 11px 11px; display: block; }
+  .detailBody > .altarSection { border-bottom: 1px solid var(--altar-rule); }
+  .detailBody > .altarSection:last-child { border-bottom: 0; }
+  .detailBody .altarActionRow button { flex: 1 1 auto; }
 }
