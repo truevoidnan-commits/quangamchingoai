@@ -24,11 +24,9 @@ import {
   breakthroughToLinhTang,
   assignDaoAnhToLinhTang,
   initNextLinhTang,
-  feedExpToLinhTang,
   attachThienDaoFromInventory,
   convertBiTangToThanTang,
   toggleDiTienLuu,
-  feedDiTienLuuExp,
   assignLampHuyenLo,
   unassignLampHuyenLo,
   setTargetLinhTangIndex,
@@ -252,12 +250,6 @@ export function useCultivation() {
     return next;
   }, []);
 
-  const handleFeedExpToLinhTang = useCallback((tangIndex, expAmount) => {
-    const next = feedExpToLinhTang(tangIndex, expAmount);
-    setCultivation({ ...next });
-    return next;
-  }, []);
-
   const handleAttachThienDaoFromInventory = useCallback((tangIndex) => {
     const next = attachThienDaoFromInventory(tangIndex);
     setCultivation({ ...next });
@@ -272,12 +264,6 @@ export function useCultivation() {
 
   const handleToggleDiTienLuu = useCallback((tangIndex, isNurturing) => {
     const next = toggleDiTienLuu(tangIndex, isNurturing);
-    setCultivation({ ...next });
-    return next;
-  }, []);
-
-  const handleFeedDiTienLuuExp = useCallback((tangIndex, expAmount) => {
-    const next = feedDiTienLuuExp(tangIndex, expAmount);
     setCultivation({ ...next });
     return next;
   }, []);
@@ -432,11 +418,9 @@ export function useCultivation() {
     breakthroughToLinhTang: handleBreakthroughToLinhTang,
     assignDaoAnhToLinhTang: handleAssignDaoAnhToLinhTang,
     initNextLinhTang: handleInitNextLinhTang,
-    feedExpToLinhTang: handleFeedExpToLinhTang,
     attachThienDaoFromInventory: handleAttachThienDaoFromInventory,
     convertBiTangToThanTang: handleConvertBiTangToThanTang,
     toggleDiTienLuu: handleToggleDiTienLuu,
-    feedDiTienLuuExp: handleFeedDiTienLuuExp,
     assignLampHuyenLo: handleAssignLampHuyenLo,
     unassignLampHuyenLo: handleUnassignLampHuyenLo,
     setTargetLinhTangIndex: handleSetTargetLinhTangIndex,

@@ -1,5 +1,5 @@
 import Icon, { toIconKey } from '../ui/Icon';
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useCultivationContext } from '../../context/CultivationContext';
 import { 
@@ -8,19 +8,9 @@ import {
   THIEN_MENH_PER_THAN_TANG, 
   LIFE_LAMPS 
 } from '../../lib/cultivation';
-import { getArtifactImageUrl, getLampImageUrl, THAN_PHAM_AI_ICONS, LAMP_THAN_PHAM_AI_ICONS } from '../../lib/artifactIcons';
-import godEyeImg from '../../assets/images/bg_god_cosmic_eye.jpg';
-import bgLinhTangBiTang from '../../assets/images/bg_linh_tang_bi_tang.webp';
+import { getLampImageUrl } from '../../lib/artifactIcons';
+import { resolveGateArtwork } from './linhTangArtwork';
 import styles from './LinhTangVisualizer.module.css';
-import DaoAnhToLinhTangModal from './DaoAnhToLinhTangModal';
-
-// Load toàn bộ ảnh AI tùy chỉnh trong thư mục linh_tang
-const customLinhTangImages = import.meta.glob('../../assets/images/linh_tang/*.{jpg,png,webp,jpeg}', { eager: true, import: 'default' });
-const userImages = {};
-for (const [filepath, mod] of Object.entries(customLinhTangImages)) {
-  const filename = filepath.split(/[\/\\]/).pop().split('.')[0].toLowerCase();
-  userImages[filename] = mod;
-}
 
 const SACRED_GATE_ARTIFACTS = [
   { 
@@ -73,118 +63,16 @@ const SACRED_GATE_ARTIFACTS = [
   },
 ];
 
-function resolveGateArtwork(tang, isThanTang, isGateOpen) {
-  if (!tang || !tang.isInitialized) {
-    return userImages['gate_uninit'] || THAN_PHAM_AI_ICONS['tam_sinh_luan_hoi_an'] || '';
-  }
-
-  if (isGateOpen) {
-    const specificKeys = [
-      tang.worldKey,
-      `world_${tang.id}`,
-      `world_${tang.artId}`,
-      tang.artId ? `world_${tang.artId.replace(/^art_/, '')}` : null,
-      tang.artId,
-      tang.sourceLampId,
-      tang.sourceArtifactId,
-      tang.lampId,
-      tang.artifactId,
-    ].filter(Boolean);
-
-    for (const key of specificKeys) {
-      if (userImages[key]) return userImages[key];
-    }
-
-    const nameLower = (tang.name || '').toLowerCase();
-    if (nameLower.includes('thời không')) {
-      if (userImages['world_thoi_khong']) return userImages['world_thoi_khong'];
-      return LAMP_THAN_PHAM_AI_ICONS['khoi_nguyen_thoi_khong'] || '';
-    }
-    if (nameLower.includes('lôi')) {
-      if (userImages['world_loi_tri']) return userImages['world_loi_tri'];
-      return THAN_PHAM_AI_ICONS['hon_don_diet_the_loi_tri'] || '';
-    }
-    if (nameLower.includes('hỗn độn')) {
-      if (userImages['world_hon_don']) return userImages['world_hon_don'];
-      return THAN_PHAM_AI_ICONS['am_duong_hon_don_nguyen_can'] || '';
-    }
-    if (nameLower.includes('kiếm')) {
-      if (userImages['world_kiem_thai']) return userImages['world_kiem_thai'];
-      return THAN_PHAM_AI_ICONS['thao_tu_kiem_quyet'] || '';
-    }
-    if (nameLower.includes('hoàng tuyền') || nameLower.includes('bỉ ngạn')) {
-      return LAMP_THAN_PHAM_AI_ICONS['hoang_tuyen_bi_ngan'] || '';
-    }
-    if (nameLower.includes('đế kiếm')) {
-      return THAN_PHAM_AI_ICONS['de_kiem'] || '';
-    }
-    if (nameLower.includes('luân hồi')) {
-      if (userImages['world_luan_hoi']) return userImages['world_luan_hoi'];
-      return THAN_PHAM_AI_ICONS['tam_sinh_luan_hoi_an'] || '';
-    }
-    if (nameLower.includes('tạo hóa')) {
-      if (userImages['world_tao_hoa']) return userImages['world_tao_hoa'];
-      return THAN_PHAM_AI_ICONS['tao_hoa_ngoc_diep'] || '';
-    }
-    if (nameLower.includes('thiên đạo')) {
-      return LAMP_THAN_PHAM_AI_ICONS['thien_dao_chi_ton'] || '';
-    }
-    if (nameLower.includes('hồng mông')) {
-      return LAMP_THAN_PHAM_AI_ICONS['hong_mong_bat_diet'] || '';
-    }
-    if (nameLower.includes('thiên mệnh')) {
-      return LAMP_THAN_PHAM_AI_ICONS['toi_cao_thien_menh'] || '';
-    }
-    if (nameLower.includes('thần vương')) {
-      return THAN_PHAM_AI_ICONS['thai_so_than_vuong_the'] || '';
-    }
-    if (nameLower.includes('long')) {
-      return LAMP_THAN_PHAM_AI_ICONS['thai_co_than_long'] || '';
-    }
-    if (nameLower.includes('kim ô')) {
-      return LAMP_THAN_PHAM_AI_ICONS['kim_o_luyen_van_linh'] || '';
-    }
-    if (nameLower.includes('côn bằng')) {
-      return THAN_PHAM_AI_ICONS['con_bang_tien_phap'] || '';
-    }
-
-    const lampKey = tang.lampId || tang.sourceLampId;
-    if (lampKey && LAMP_THAN_PHAM_AI_ICONS[lampKey]) {
-      return LAMP_THAN_PHAM_AI_ICONS[lampKey];
-    }
-    const artKey = tang.artifactId || tang.sourceArtifactId || tang.artId;
-    if (artKey && THAN_PHAM_AI_ICONS[artKey]) {
-      return THAN_PHAM_AI_ICONS[artKey];
-    }
-    if (artKey && getArtifactImageUrl(artKey)) {
-      return getArtifactImageUrl(artKey);
-    }
-    return userImages['world_default'] || THAN_PHAM_AI_ICONS['tao_hoa_ngoc_diep'] || '';
-  }
-
-  if (isThanTang) {
-    if (userImages['gate_closed_god']) return userImages['gate_closed_god'];
-    if (userImages['gate_closed']) return userImages['gate_closed'];
-    return THAN_PHAM_AI_ICONS['thuong_thuong_hac_huyet'] || '';
-  }
-
-  if (userImages['gate_closed']) return userImages['gate_closed'];
-  return THAN_PHAM_AI_ICONS['tam_sinh_luan_hoi_an'] || THAN_PHAM_AI_ICONS['tao_hoa_ngoc_diep'] || '';
-}
-
 export default function LinhTangVisualizer() {
   const context = useCultivationContext();
   const {
     cultivation,
     initNextLinhTang,
-    feedExpToLinhTang,
     attachThienDaoFromInventory,
     convertBiTangToThanTang,
     toggleDiTienLuu,
-    feedDiTienLuuExp,
     assignLampHuyenLo,
     unassignLampHuyenLo,
-    assignDaoAnhToLinhTang,
   } = context;
 
   const currentRealm = cultivation?.realm || 'truc_co';
@@ -195,7 +83,6 @@ export default function LinhTangVisualizer() {
 
   const [selectedTangId, setSelectedTangId] = useState(null);
   const [initSlotIndex, setInitSlotIndex] = useState(null);
-  const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
   const [mobileActiveSlot, setMobileActiveSlot] = useState(1);
   const gatesRowRef = useRef(null);
   const gateItemRefs = useRef([]);
@@ -204,7 +91,9 @@ export default function LinhTangVisualizer() {
     setMobileActiveSlot(slotNum);
     const targetEl = gateItemRefs.current[slotNum - 1];
     if (targetEl && gatesRowRef.current) {
-      targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      const row = gatesRowRef.current;
+      const left = targetEl.offsetLeft - (row.clientWidth - targetEl.offsetWidth) / 2;
+      row.scrollTo({ left, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }
   };
 
@@ -251,21 +140,6 @@ export default function LinhTangVisualizer() {
     return name.replace(/[\[\]]/g, '').trim();
   };
 
-  const handleConfirmReassign = (selectedIds) => {
-    try {
-      selectedIds.forEach((daId, idx) => {
-        const slotNum = idx + 1;
-        const tang = linhTangs.find(t => t.id === slotNum);
-        if (tang && !tang.isGateOpen && daId && tang.sourceDaoAnhId !== daId) {
-          if (assignDaoAnhToLinhTang) {
-            assignDaoAnhToLinhTang(slotNum, daId);
-          }
-        }
-      });
-    } catch (e) {
-      alert(e.message || 'Không thể cập nhật Đạo Anh.');
-    }
-  };
 
   const handleSelectArtifactForInit = (art) => {
     if (!initSlotIndex) return;
@@ -281,30 +155,8 @@ export default function LinhTangVisualizer() {
 
   return (
     <div className={styles.container}>
-      <div className={styles.bgVoidLayer}>
-        <div className={styles.cosmicBg} />
-        <div 
-          className={styles.godEyeOverlay} 
-          style={{ backgroundImage: `url(${godEyeImg})` }} 
-        />
-        <div className={styles.astralFloorRing} />
-      </div>
-
-      {/* THANH ĐIỀU HƯỚNG TRÊN CÙNG CỦA LINH TÀNG */}
-      <div className={styles.topControlBar}>
-
-        <button
-          className={styles.reassignBtn}
-          onClick={() => setIsReassignModalOpen(true)}
-          title="Tự tay chọn hoặc hoán đổi 5 Đạo Anh làm nguyên liệu cho 5 Bí Tàng"
-        >
-          <span><Icon name="orb" size={14} /></span>
-          <span>Tùy Chỉnh 5 Đạo Anh Bí Tàng</span>
-        </button>
-      </div>
-
       {/* SÂN KHẤU 5 CỰ TỌA TÀNG MÔN */}
-      <div className={styles.pantheonStage}>
+      <section className={styles.pantheonStage} aria-label="Năm Tàng Môn">
         {/* THANH ĐIỀU HƯỚNG 5 TÒA TRÊN MOBILE (CÂN ĐỐI 100%, KHÔNG LỆCH) */}
         <div className={styles.mobileNavigatorBar}>
           {Array.from({ length: 5 }).map((_, idx) => {
@@ -318,13 +170,14 @@ export default function LinhTangVisualizer() {
               <button
                 key={sNum}
                 onClick={() => scrollToSlot(sNum)}
+                aria-pressed={isSelected}
                 className={`
                   ${styles.mobileGateTab} 
                   ${isSelected ? (isThan ? styles.mobileGateTabSelectedGold : styles.mobileGateTabSelected) : ''}
                 `}
               >
                 <span className={styles.mobileGateTabRoman}>{['TÒA I', 'TÒA II', 'TÒA III', 'TÒA IV', 'TÒA V'][idx]}</span>
-                <span style={{ fontSize: 9, color: isSlotOpen ? '#4ade80' : '#64748b' }}>
+                <span className={isSlotOpen ? styles.gateOpenStatus : styles.gateClosedStatus}>
                   {isSlotOpen ? 'Mở' : 'Khóa'}
                 </span>
               </button>
@@ -340,7 +193,6 @@ export default function LinhTangVisualizer() {
           {Array.from({ length: 5 }).map((_, index) => {
             const slotNum = index + 1;
             const tang = linhTangs.find(t => t.id === slotNum);
-            const isCenter = slotNum === 3;
 
             // 1. CỰ TỌA CHƯA KHAI MỞ
             if (!tang || !tang.isInitialized) {
@@ -354,7 +206,6 @@ export default function LinhTangVisualizer() {
                   ref={el => gateItemRefs.current[index] = el}
                   className={`
                     ${styles.celestialGateEntity} 
-                    ${isCenter ? styles.centerGateEntity : ''}
                   `}
                   onClick={() => {
                     if (canOpen) setInitSlotIndex(slotNum);
@@ -428,10 +279,17 @@ export default function LinhTangVisualizer() {
                 ref={el => gateItemRefs.current[index] = el}
                 className={`
                   ${styles.celestialGateEntity} 
-                  ${isCenter ? styles.centerGateEntity : ''}
                   ${selectedTangId === tang.id ? styles.selectedGateEntity : ''}
                 `}
                 onClick={() => setSelectedTangId(tang.id)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                  event.preventDefault();
+                  setSelectedTangId(tang.id);
+                }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Tòa ${slotNum}: ${cleanName(tang.name)}`}
                 title="Nhấp để vào Tế Đàn quản lý"
               >
                 {/* VÒM CỔNG TRỜI VĨ ĐẠI */}
@@ -490,21 +348,11 @@ export default function LinhTangVisualizer() {
                     {cleanName(tang.name)}
                   </div>
                   {tang.sourceDaoAnhName && (
-                    <div 
-                      style={{ 
-                        fontSize: 10.5, 
-                        color: isThanTang ? '#fde047' : '#38bdf8', 
-                        opacity: 0.9, 
-                        whiteSpace: 'nowrap', 
-                        overflow: 'hidden', 
-                        textOverflow: 'ellipsis', 
-                        maxWidth: 130,
-                        fontWeight: 600,
-                        marginTop: 1
-                      }}
+                    <div
+                      className={styles.gateSource}
                       title={`Đúc từ Đạo Anh: ${tang.sourceDaoAnhName}`}
                     >
-                      ✦ {tang.sourceDaoAnhName.replace(/Đạo Anh/gi, '').trim()}
+                      {tang.sourceDaoAnhName.replace(/Đạo Anh/gi, '').trim()}
                     </div>
                   )}
 
@@ -546,7 +394,7 @@ export default function LinhTangVisualizer() {
             );
           })}
         </div>
-      </div>
+      </section>
 
       {/* MODAL 1: CHỌN BẢO VẬT CỔ ĐẠI KHAI TẠNG */}
       {initSlotIndex && createPortal(
@@ -566,7 +414,7 @@ export default function LinhTangVisualizer() {
 
             <div className={styles.artifactGrid}>
               {SACRED_GATE_ARTIFACTS.map(art => {
-                const imgUrl = getArtifactImageUrl(art.artId);
+                const imgUrl = resolveGateArtwork({ ...art, isInitialized: true }, false, true);
                 return (
                   <div 
                     key={art.id} 
@@ -598,69 +446,24 @@ export default function LinhTangVisualizer() {
         const cleanTangName = cleanName(selectedTang.name);
         const romanNum = ['I', 'II', 'III', 'IV', 'V'][selectedTang.id - 1] || selectedTang.id;
 
-        return createPortal(
-          <div className={styles.modalOverlay} onClick={() => setSelectedTangId(null)}>
-            <div 
-              className={`${styles.modalCard} ${isThanTang ? styles.modalCardThanTang : ''}`}
-              onClick={e => e.stopPropagation()}
-            >
-              {/* HERO HEADER TẾ ĐÀN */}
-              <div className={styles.altarHeroHeader}>
-                <div className={styles.altarHeroLeft}>
-                  {/* VÒM CỔNG THU NHỎ MINI ARCH VISUAL */}
-                  <div className={`${styles.miniArchBox} ${isThanTang ? styles.miniArchBoxThanTang : ''}`}>
-                    <img src={gateArtUrl} alt={cleanTangName} className={styles.miniArchImg} />
-                  </div>
-
-                  <div className={styles.altarHeaderMeta}>
-                    <div className={`${styles.altarTierBadge} ${isThanTang ? styles.altarTierBadgeGold : ''}`}>
-                      TÒA THỨ {romanNum} · {isThanTang ? 'THẦN TU THẦN TÀNG' : 'TIÊN TU BÍ TÀNG'}
-                    </div>
-
-                    <h3 className={styles.altarMainTitle}>
-                      {cleanTangName}
-                    </h3>
-
-                    {cleanDaoAnhName && (
-                      <div className={styles.altarDaoAnhSourceRow}>
-                        <span>✦ Đạo Anh Nguồn: <strong style={{ color: '#fde047' }}>{cleanDaoAnhName}</strong></span>
-                        {!isGateOpen && (
-                          <button
-                            onClick={() => setIsReassignModalOpen(true)}
-                            className={styles.altarChangeDaBtn}
-                            title="Đổi sang Đạo Anh khác trong Thức Hải"
-                          >
-                            <Icon name="refresh" size={14} /> Đổi Đạo Anh Khác
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                      <span className={`${styles.typePill} ${isThanTang ? styles.typePillThanTang : styles.typePillBiTang}`}>
-                        {isThanTang ? 'THẦN TU' : 'TIÊN TU'}
-                      </span>
-                      {isGateOpen ? (
-                        <span className={`${styles.typePill} ${styles.typePillBiTang}`} style={{ borderColor: '#4ade80', color: '#4ade80' }}>
-                          ✦ CỔNG ĐÃ VIÊN MÃN
-                        </span>
-                      ) : (
-                        <span className={`${styles.typePill} ${styles.typePillLocked}`}>
-                          <Icon name="lock" size={14} /> ĐANG PHONG CẤM
-                        </span>
-                      )}
-                      {selectedTang.isThanLinhThai && (
-                        <span className={styles.typePillThanThai}>
-                          THẦN LINH THÁI
-                        </span>
-                      )}
-                    </div>
-                  </div>
+        return (
+          <LinhTangDetail onClose={() => setSelectedTangId(null)}>
+            <header className={styles.detailHeader}>
+              <img src={gateArtUrl} alt="" className={styles.detailArtwork} />
+              <div className={styles.detailIdentity}>
+                <p className={styles.detailKicker}>Tòa {romanNum} · {isThanTang ? 'Thần Tu Thần Tàng' : 'Tiên Tu Bí Tàng'}</p>
+                <h2 id="linh-tang-detail-title">{cleanTangName}</h2>
+                {cleanDaoAnhName && <p>Đạo Anh nguồn <strong>{cleanDaoAnhName}</strong></p>}
+                <div className={styles.detailBadges}>
+                  <span data-state={isGateOpen ? 'complete' : 'pending'}>{isGateOpen ? 'Cổng đã viên mãn' : 'Đang phong cấm'}</span>
+                  {selectedTang.isThanLinhThai && <span data-state="complete">Thần Linh Thái</span>}
                 </div>
-
-                <button className={styles.modalCloseBtn} onClick={() => setSelectedTangId(null)}>✕</button>
               </div>
-
+              <button type="button" className={styles.detailClose} onClick={() => setSelectedTangId(null)} aria-label="Đóng chi tiết Bí Tàng" autoFocus>
+                <Icon name="x" size={20} />
+              </button>
+            </header>
+            <div className={styles.detailBody}>
               {/* PHẦN 1: THIÊN ĐẠO & DƯỠNG ĐẠO */}
               <div className={`${styles.altarSection} ${isThanTang ? styles.altarSectionThanTang : ''}`}>
                 <div className={`${styles.altarSectionTitle} ${isThanTang ? styles.altarSectionTitleGold : ''}`}>
@@ -676,7 +479,7 @@ export default function LinhTangVisualizer() {
                         <div className={styles.sealThienDaoName}>Trấn Ngự Bản Nguyên: <strong>{cleanThienDao}</strong></div>
                       </div>
                     </div>
-                    <span className={`${styles.typePill} ${styles.typePillBiTang}`} style={{ borderColor: '#4ade80', color: '#4ade80' }}>
+                    <span className={`${styles.typePill} ${styles.typePillBiTang}`} data-state="complete">
                       VIÊN MÃN
                     </span>
                   </div>
@@ -687,15 +490,7 @@ export default function LinhTangVisualizer() {
 
                     if (isLockedByPrev) {
                       return (
-                        <div style={{
-                          padding: '12px 14px',
-                          borderRadius: 8,
-                          background: 'rgba(239, 68, 68, 0.12)',
-                          border: '1px solid rgba(239, 68, 68, 0.35)',
-                          color: '#fca5a5',
-                          fontSize: 12.5,
-                          fontWeight: 700,
-                        }}>
+                        <div className={styles.detailCondition}>
                           TÒA NÀY ĐANG ĐỢI KHẢI MINH: Cần dưỡng hoàn tất mở cổng [<strong>{cleanName(prevTang?.name)}</strong>] (Tòa Thứ {selectedTang.id - 1}) trước khi bồi dưỡng Tòa này!
                         </div>
                       );
@@ -703,7 +498,7 @@ export default function LinhTangVisualizer() {
 
                     return (
                       <div>
-                        <p style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 10px 0' }}>
+                        <p className={styles.detailDescription}>
                           Tích lũy Tu Vi Dưỡng Đạo để ủ Thiên Đạo phôi thai, phá phong khai môn:
                         </p>
 
@@ -713,39 +508,13 @@ export default function LinhTangVisualizer() {
                             style={{ width: `${Math.min(100, Math.floor(((selectedTang.exp || 0) / (selectedTang.maxExp || EXP_PER_THIEN_DAO)) * 100))}%` }}
                           />
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#94a3b8', marginTop: 6 }}>
+                        <div className={styles.detailProgressCaption}>
                           <span>Tiến độ: {Math.min(100, Math.floor(((selectedTang.exp || 0) / (selectedTang.maxExp || EXP_PER_THIEN_DAO)) * 100))}%</span>
                           <span>{(selectedTang.exp || 0).toLocaleString()} / {(selectedTang.maxExp || EXP_PER_THIEN_DAO).toLocaleString()} EXP</span>
                         </div>
 
-                        <div className={styles.altarActionRow}>
-                          <button 
-                            className={styles.primaryBtn}
-                            onClick={() => {
-                              try {
-                                feedExpToLinhTang(selectedTang.id, 5000);
-                              } catch (e) {
-                                alert(e.message);
-                              }
-                            }}
-                          >
-                            + Nạp 5.000 Tu Vi Dưỡng Đạo
-                          </button>
-
-                          <button 
-                            className={styles.primaryBtn}
-                            onClick={() => {
-                              try {
-                                feedExpToLinhTang(selectedTang.id, selectedTang.maxExp || EXP_PER_THIEN_DAO);
-                              } catch (e) {
-                                alert(e.message);
-                              }
-                            }}
-                          >
-                            <Icon name="bolt" size={14} /> Nạp Đầy Thiên Đạo
-                          </button>
-
-                          {thienDaoPhoiCount > 0 && (
+                        {thienDaoPhoiCount > 0 && (
+                          <div className={styles.altarActionRow}>
                             <button 
                               className={styles.goldBtn}
                               onClick={() => {
@@ -758,8 +527,8 @@ export default function LinhTangVisualizer() {
                             >
                               <Icon name="sparkle" size={14} /> Khảm Nạp 1 Thiên Đạo Phôi (Mở Cổng Tức Thì)
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })()
@@ -800,12 +569,12 @@ export default function LinhTangVisualizer() {
                   })()
                 ) : (
                   <div>
-                    <p style={{ fontSize: 12.5, color: '#94a3b8', margin: '0 0 10px 0' }}>
+                    <p className={styles.detailDescription}>
                       Ghép một Mệnh Đăng đã hấp thụ để hóa thành Hỏa Lò nung nấu Bí Tàng:
                     </p>
                     
                     {absorbedLamps.length === 0 ? (
-                      <div style={{ fontSize: 12, color: '#64748b', fontStyle: 'italic', padding: '6px 0' }}>
+                      <div className={styles.detailCondition}>
                         Chưa hấp thụ Mệnh Đăng nào để hóa Hỏa Lò.
                       </div>
                     ) : (
@@ -861,7 +630,6 @@ export default function LinhTangVisualizer() {
                           alert(e.message);
                         }
                       }}
-                      style={{ whiteSpace: 'nowrap' }}
                     >
                       {(totalThienMenh || 0) >= THIEN_MENH_PER_THAN_TANG 
                         ? `Nạp Thần Huyết Nhục (-${THIEN_MENH_PER_THAN_TANG.toLocaleString()} TM)` 
@@ -879,12 +647,12 @@ export default function LinhTangVisualizer() {
                   </div>
 
                   {selectedTang.isThanLinhThai ? (
-                    <div className={styles.sealCard} style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.12) 0%, rgba(239, 68, 68, 0.08) 100%)' }}>
+                    <div className={styles.sealCard} data-state="complete">
                       <div className={styles.sealCardLeft}>
-                        <span className={styles.sealIcon} style={{ color: '#fbbf24' }}>✦</span>
+                        <span className={styles.sealIcon}>✦</span>
                         <div>
-                          <div className={styles.sealStatusText} style={{ color: '#fbbf24' }}>THẦN LINH THÁI THƯỜNG TRỰC ĐÃ GIẢI PHÓNG</div>
-                          <div className={styles.sealThienDaoName} style={{ color: '#fed7aa' }}>Thần uy hiển hiện sau lưng, chiến lực tiệm cận Quy Hư</div>
+                          <div className={styles.sealStatusText}>THẦN LINH THÁI THƯỜNG TRỰC ĐÃ GIẢI PHÓNG</div>
+                          <div className={styles.sealThienDaoName}>Thần uy hiển hiện sau lưng, chiến lực tiệm cận Quy Hư</div>
                         </div>
                       </div>
                       <span className={styles.typePillThanThai}>
@@ -893,7 +661,7 @@ export default function LinhTangVisualizer() {
                     </div>
                   ) : (
                     <div>
-                      <p style={{ fontSize: 12.5, color: '#94a3b8', margin: '0 0 10px 0' }}>
+                      <p className={styles.detailDescription}>
                         Bật Dị Tiên Lưu để Tu Vi đọc sách tự động tích lũy dệt Hồn Ti (Mục tiêu: <strong>{EXP_PER_DI_TIEN_LUU.toLocaleString()} EXP</strong>):
                       </p>
 
@@ -905,12 +673,6 @@ export default function LinhTangVisualizer() {
                           {selectedTang.isNurturingDiTienLuu ? 'Tạm Dừng Dị Tiên Lưu' : 'Bật Tích Lũy Dị Tiên Lưu'}
                         </button>
 
-                        <button 
-                          className={styles.goldBtn}
-                          onClick={() => feedDiTienLuuExp(selectedTang.id, EXP_PER_DI_TIEN_LUU)}
-                        >
-                          <Icon name="bolt" size={14} /> Hoàn Tất Thần Linh Thái Ngay
-                        </button>
                       </div>
 
                       <div className={styles.pedestalProgressTrack} style={{ width: '100%', height: 8, marginTop: 14 }}>
@@ -919,7 +681,7 @@ export default function LinhTangVisualizer() {
                           style={{ width: `${Math.min(100, Math.floor(((selectedTang.diTienLuuExp || 0) / (selectedTang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU)) * 100))}%` }}
                         />
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#94a3b8', marginTop: 5 }}>
+                      <div className={styles.detailProgressCaption}>
                         <span>Tiến độ Hồn Ti: {Math.min(100, Math.floor(((selectedTang.diTienLuuExp || 0) / (selectedTang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU)) * 100))}%</span>
                         <span>{(selectedTang.diTienLuuExp || 0).toLocaleString()} / {(selectedTang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU).toLocaleString()} EXP</span>
                       </div>
@@ -928,20 +690,37 @@ export default function LinhTangVisualizer() {
                 </div>
               )}
             </div>
-          </div>,
-          document.body
+          </LinhTangDetail>
         );
       })()}
 
-      {/* MODAL TUYỂN CHỌN & HOÁN ĐỔI 5 ĐẠO ANH HÓA BÍ TÀNG */}
-      <DaoAnhToLinhTangModal
-        isOpen={isReassignModalOpen}
-        onClose={() => setIsReassignModalOpen(false)}
-        daoAnhs={cultivation?.daoAnhs || []}
-        currentLinhTangs={linhTangs}
-        onConfirm={handleConfirmReassign}
-        mode="reassign"
-      />
     </div>
+  );
+}
+
+function LinhTangDetail({ children, onClose }) {
+  const dialogRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const trigger = document.activeElement;
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      trigger?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      className={styles.detailDialog}
+      aria-labelledby="linh-tang-detail-title"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      {children}
+    </dialog>,
+    document.body
   );
 }
