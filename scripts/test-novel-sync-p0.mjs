@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mockPublishNovelContent } from './fixtures/novel-content-rpc.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { createHash, randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { createServer as createViteServer } from 'vite';
 
@@ -53,6 +54,15 @@ const readCloud = () => {
   const payload = readPayload(row.content_path);
   return payload.chapters || payload;
 };
+function storeVersion(payload, publish = true) {
+  const bytes = gzipSync(JSON.stringify(payload));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const key = `${userId}/${novelId}.${randomUUID()}.${hash}.json.gz`;
+  objects.set(key, bytes);
+  if (publish) row = { ...row, content_path: key, chapter_count: (payload.chapters || payload).length,
+    content_updated_at: row.content_updated_at + 100 };
+  return key;
+}
 
 async function device(name, mobile) {
   const context = await browser.newContext({ isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
@@ -175,14 +185,18 @@ async function device(name, mobile) {
         await db.saveChaptersBulk(input.chapters, { skipDirty: true });
         storage.addToLibrary(item, { touch: false });
         ledger.saveSyncLedger({ novels: { [novelId]: { lastPulledContentAt: input.point ?? 1000,
+          lastSyncedContentPath: input.base,
           lastSyncedMetaAt: 2000 } }, lastSyncedAt: 1000 });
         if (input.dirty) ledger.markNovelDirty(novelId, 1100, input.dirty);
       } else if (action === 'auto') {
         return auto.runAutoSync(supabase, { force: true });
       } else if (action === 'manual') {
-        return sync.performSync(supabase, { userId, mode: 'normal' });
+        return sync.performSync(supabase, { userId, mode: 'normal',
+          onConflictNovel: input.choice ? () => input.choice : null });
       } else if (action === 'merge') {
         return sync.resyncNovel(novelId, { supabase, userId });
+      } else if (action === 'compare') {
+        return sync.compareNovelContent(supabase, userId, input.row, await db.getChapters(novelId));
       } else if (action === 'metadata') {
         return auto.quickPushLibraryMetadata(supabase);
       } else if (action === 'delete') {
@@ -207,9 +221,12 @@ async function device(name, mobile) {
         const { mount } = await import('/p0-sync-page.js');
         mount();
       } else if (action === 'local') {
+        const snapshot = await db.getNovelContentSnapshot(novelId);
+        const state = ledger.getSyncLedger();
         return { chapters: await db.getChapters(novelId), dirty: ledger.getDirtyNovelDetails(novelId),
-          point: ledger.getContentSyncPoint(ledger.getSyncLedger(), novelId),
-          pendingDeletions: (await db.getNovelContentSnapshot(novelId)).deletions.map(entry => entry.id) };
+          point: ledger.getContentSyncPoint(state, novelId), base: state.novels[novelId]?.lastSyncedContentPath,
+          edits: snapshot.edits, deletions: snapshot.deletions, pendingDeletions: snapshot.deletions.map(entry => entry.id),
+          lastSyncedAt: state.lastSyncedAt };
       }
     }, { action, input, novelId, userId }),
   };
@@ -276,6 +293,8 @@ try {
     assert.deepEqual(readCloud(), chapters);
   });
   await scenario('SyncPage: equal chapter counts with different contents still show a discrepancy', async (_a, b) => {
+    const base = storeVersion(chapters);
+    await b.call('seed', { chapters, base });
     await b.call('edit', { chapter: { ...chapters[0], content: 'Edited locally', updatedAt: 2500 } });
     await b.call('open-sync-page');
     await b.page.getByRole('button', { name: 'Quét kiểm tra độ lệch' }).click({ timeout: 5000 });
@@ -461,6 +480,8 @@ try {
     assert.equal(objects.size, 3);
   }, { chapters: [...chapters, bChapter], dirty: 'bulk_add' });
   await scenario('same chapter edited on both devices while publishing', async (a, b) => {
+    const base = storeVersion(chapters);
+    await Promise.all([a.call('seed', { chapters, base }), b.call('seed', { chapters, base })]);
     const olderEdit = { ...chapters[0], content: 'Edit from A', updatedAt: 2500 };
     const newerEdit = { ...chapters[0], content: 'Edit from B', updatedAt: 2600 };
     await a.call('edit', { chapter: olderEdit });
@@ -487,6 +508,104 @@ try {
     assert.ok([...objects.keys()].some(key => readPayload(key)[0].content === olderEdit.content));
     assert.equal(row.chapter_count, chapters.length);
   }, { chapters });
+
+  const complete = Array.from({ length: 2640 }, (_, order) => ({
+    id: `chapter-${order + 1}`, novelId, order, title: `Chapter ${order + 1}`,
+    content: `Original text ${order + 1}`, updatedAt: 1000,
+  }));
+  const short = complete.slice(0, 2520);
+  const replaceFirst = (list, patch) => [{ ...list[0], ...patch }, ...list.slice(1)];
+  const syncCases = [
+    { name: '2520 to 2640 without conflicts', cloud: complete, local: short, resolved: true },
+    { name: 'legacy chapter_edit with one Cloud edit', cloud: replaceFirst(complete, { content: 'Cloud edit' }),
+      local: short, dirty: 'chapter_edit', resolved: true },
+    { name: 'local-only edit with an older timestamp', cloud: complete,
+      local: replaceFirst(short, { content: 'Phone edit', updatedAt: 10 }), edit: true, publishes: true, resolved: true },
+    { name: 'same edit on both sides', cloud: replaceFirst(complete, { content: 'Same edit' }),
+      local: replaceFirst(short, { content: 'Same edit' }), edit: true, resolved: true },
+    { name: 'different edits with 120 independent new chapters', cloud: replaceFirst(complete, { content: 'Cloud edit' }),
+      local: replaceFirst(short, { content: 'Phone edit' }), edit: true },
+    { name: 'line endings differ without changing either stored representation',
+      cloud: replaceFirst(complete, { content: 'one\ntwo' }), local: replaceFirst(short, { content: 'one\r\ntwo' }),
+      edit: true, resolved: true, keepLocalText: true },
+    { name: 'missing verified base keeps both distinct variants', cloud: replaceFirst(complete, { content: 'Cloud edit' }),
+      local: replaceFirst(short, { content: 'Phone edit' }), edit: true, missingBase: true },
+    { name: 'corrupt historical file cannot authorize either variant', cloud: replaceFirst(complete, { content: 'Cloud edit' }),
+      local: replaceFirst(short, { content: 'Phone edit' }), edit: true, corruptBase: true },
+    { name: 'unresolved edit retains a pending tombstone', cloud: replaceFirst(complete, { content: 'Cloud edit' }),
+      local: replaceFirst(short, { content: 'Phone edit' }), edit: true, remove: true },
+  ];
+  for (const test of syncCases) {
+    await scenario(`verified base: ${test.name}`, async (_a, b) => {
+      const base = storeVersion(short, false);
+      if (test.missingBase) objects.delete(base);
+      if (test.corruptBase) objects.set(base, gzipSync(JSON.stringify(complete)));
+      const current = storeVersion(test.cloud);
+      await b.call('seed', { chapters: test.local, base, dirty: test.dirty });
+      if (test.edit) await b.call('edit', { chapter: test.local[0] });
+      if (test.remove) await b.call('delete', { id: short[1].id });
+      const before = await b.call('local');
+      if (test.edit) {
+        const skipped = await b.call('manual', { choice: 'skip' });
+        assert.equal(skipped.conflicts, 0);
+        assert.equal(skipped.success, false);
+        assert.deepEqual(await b.call('local'), before);
+      }
+      const result = await b.call('manual');
+      assert.equal(result.success, Boolean(test.resolved), JSON.stringify(result));
+      assert.equal(result.conflicts, test.resolved && before.dirty ? 1 : 0);
+      const actual = await b.call('local');
+      const expectedCloud = test.publishes ? replaceFirst(test.cloud, test.local[0]) : test.cloud;
+      const expectedLocal = test.resolved && !test.keepLocalText ? expectedCloud : [...before.chapters, ...complete.slice(2520)];
+      assert.deepEqual(actual.chapters, expectedLocal);
+      assert.deepEqual(readCloud(), expectedCloud);
+      if (!test.publishes) assert.equal(row.content_path, current);
+      if (test.keepLocalText) assert.equal((await b.call('compare', { row })).differs, false);
+      if (!test.resolved) {
+        assert.equal(result.pulledNovels, 0);
+        assert.equal(result.pushedNovels, 0);
+        assert.match(result.errors[0], /120 chương an toàn/);
+        assert.match(result.errors[0], test.missingBase || test.corruptBase ? /Không xác minh được bản gốc/ : /cùng một chương/);
+        assert.deepEqual(actual.dirty, before.dirty);
+        assert.deepEqual(actual.edits, before.edits);
+        assert.deepEqual(actual.deletions, before.deletions);
+        assert.equal(actual.base, before.base);
+        assert.equal(actual.lastSyncedAt, before.lastSyncedAt);
+      }
+      await b.reload();
+      const repeated = await b.call('merge');
+      assert.equal(repeated.success, Boolean(test.resolved));
+      assert.deepEqual((await b.call('local')).chapters, expectedLocal);
+      assert.deepEqual(readCloud(), expectedCloud);
+      assert.equal(new Set(expectedLocal.map(chapter => chapter.id)).size, expectedLocal.length);
+    }, { chapters: [] });
+  }
+
+  await scenario('CAS retry keeps both edits and still pulls the 120 independent chapters', async (_a, b) => {
+    const base = storeVersion(short, false);
+    storeVersion(complete);
+    await b.call('seed', { chapters: short, base });
+    const phone = { ...short[0], content: 'Unpublished phone edit' };
+    await b.call('edit', { chapter: phone });
+    const oldBytes = [...objects.values()];
+    let winningPath;
+    const winningCloud = replaceFirst(complete, { content: 'Concurrent Cloud edit' });
+    beforePublish = () => {
+      beforePublish = null;
+      winningPath = storeVersion(winningCloud);
+    };
+    const result = await b.call('manual');
+    assert.equal(result.success, false);
+    assert.equal(result.conflicts, 0);
+    assert.equal(result.pushedNovels, 0);
+    assert.match(result.errors[0], /120 chương an toàn/);
+    assert.equal(trace.filter(event => event[1] === 'condition rejected').length, 1);
+    assert.equal(row.content_path, winningPath);
+    assert.deepEqual(readCloud(), winningCloud);
+    assert.deepEqual((await b.call('local')).chapters, replaceFirst(complete, phone));
+    assert.equal((await b.call('local')).base, base);
+    assert.deepEqual([...objects.values()].slice(0, oldBytes.length), oldBytes);
+  }, { chapters: [] });
   await scenario('explicit deletion propagates without a stale device republishing it', async (a, b) => {
     const deleted = chapters[25];
     const expected = chapters.filter(chapter => chapter.id !== deleted.id);
@@ -514,6 +633,8 @@ try {
     assert.equal(objects.size, 1);
   }, { dirty: 'chapter_delete' });
   await scenario('deletion and a concurrent edit of the same ID stop safely', async (a, b) => {
+    const base = storeVersion(chapters);
+    await Promise.all([a.call('seed', { chapters, base }), b.call('seed', { chapters, base })]);
     const deleted = chapters[25];
     await a.call('delete', { id: deleted.id });
     await b.call('edit', { chapter: { ...deleted, content: 'Edited remotely', updatedAt: 2500 } });

@@ -1055,6 +1055,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
           addedFromLocal: result.addedFromLocal, uploaded: result.uploaded, ms: Date.now() - taskStartTime,
         });
       } catch (error) {
+        if (error.addedFromCloud) cloudLibraryModified = true;
         if (task.type === 'conflict') {
           hasAttention = true;
           if (attentionReason !== 'cultivation_conflict') attentionReason = 'novel_conflict';
