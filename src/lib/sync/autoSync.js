@@ -58,6 +58,7 @@ import {
   syncNovelMetadata,
   fetchNovelMetadataList,
   commitCultivationOCC,
+  canAdoptLegacyPhoiConversion,
   reconcilePendingCultivationRequest,
 } from './syncEngine.js';
 import {
@@ -270,19 +271,6 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
     return { skipped: true, reason: 'cultivation_conflict_pending' };
   }
 
-  const ledger = getSyncLedger();
-  const localState = getCultivationState();
-  const localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
-    ? localState._seq
-    : (typeof localState?._rev === 'number' ? localState._rev : 0);
-  const localRev = localSeq;
-  const lastSyncedRev = ledger.cultivation?.lastSyncedRev || 0;
-  const lastSyncedLocalSeq = typeof ledger.cultivation?.lastSyncedLocalSeq === 'number'
-    ? ledger.cultivation.lastSyncedLocalSeq
-    : lastSyncedRev;
-  const lastSyncedPending = ledger.cultivation?.lastSyncedPending ?? 0;
-  const localPending = parseInt(localStorage.getItem(getCultivationKey('pending_seconds', 'real')) || '0', 10) || 0;
-
   try {
     let timeoutId;
     const fetchPromise = client
@@ -299,11 +287,25 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
     if (timeoutId) clearTimeout(timeoutId);
 
     const { data: cloudCult, error } = res || {};
-    if (error || !cloudCult) return { skipped: true };
-
+    if (error || !cloudCult || getActiveProfile() !== 'real') return { skipped: true };
+    const ledger = getSyncLedger();
+    if (getPendingCultivationRequest() || getCultivationConflictState() || ledger.cultivation?.conflictPending) {
+      return { skipped: true, reason: 'cultivation_update_pending' };
+    }
+    const localState = getCultivationState();
+    const localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
+      ? localState._seq
+      : (typeof localState?._rev === 'number' ? localState._rev : 0);
+    const lastSyncedRev = ledger.cultivation?.lastSyncedRev || 0;
+    const lastSyncedLocalSeq = typeof ledger.cultivation?.lastSyncedLocalSeq === 'number'
+      ? ledger.cultivation.lastSyncedLocalSeq
+      : lastSyncedRev;
+    const lastSyncedPending = ledger.cultivation?.lastSyncedPending ?? 0;
+    const localPending = parseInt(localStorage.getItem(getCultivationKey('pending_seconds', 'real')) || '0', 10) || 0;
     const cloudRev = cloudCult.rev || 0;
     const isCloudNewer = cloudRev > lastSyncedRev;
-    const isLocalUnchanged = localSeq <= lastSyncedLocalSeq;
+    const isLocalUnchanged = localSeq <= lastSyncedLocalSeq
+      || canAdoptLegacyPhoiConversion(localState, cloudCult, ledger.cultivation);
     const isOwnDevice = Boolean(cloudCult.device_id && cloudCult.device_id === getDeviceId());
 
     // Nếu Cloud không mới hơn mốc đã đồng bộ, bỏ qua
@@ -694,8 +696,8 @@ export async function runAutoSync(customSupabase = null, options = {}) {
       }
     }
 
-    if (!skipCultivation) {
-      const localState = getCultivationState();
+    if (!skipCultivation && getActiveProfile() === 'real') {
+      const localState = getCultivationState('real');
       let localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
         ? localState._seq
         : (typeof localState?._rev === 'number' ? localState._rev : 0);
@@ -713,13 +715,18 @@ export async function runAutoSync(customSupabase = null, options = {}) {
       const isCloudPendingChanged = cloudRev === lastSyncedRev && (cloudCultivation?.updated_at || 0) > (ledger.cultivation?.lastCloudUpdatedAt || 0) && cloudPending !== lastSyncedPending;
       const isCloudChanged = isCloudRevChanged || isCloudPendingChanged;
 
-      const isLocalRevChanged = localSeq > lastSyncedLocalSeq;
+      const isLocalRevChanged = localSeq > lastSyncedLocalSeq
+        && !canAdoptLegacyPhoiConversion(localState, cloudCultivation, ledger.cultivation);
       const isLocalPendingChanged = localPending !== lastSyncedPending;
       const isLocalChanged = isLocalRevChanged || isLocalPendingChanged;
 
       const isOwnCultDevice = Boolean(cloudCultivation?.device_id && cloudCultivation.device_id === getDeviceId());
 
-      if (isCloudRevChanged && isLocalRevChanged) {
+      const cloudReceipt = cloudCultivation?.state?.thienDaoPhoiLegacyConversion;
+      const wouldOverwriteConversion = isLocalChanged && !isCloudChanged && cloudReceipt
+        && cloudReceipt.id !== localState.thienDaoPhoiLegacyConversion?.id;
+
+      if ((isCloudRevChanged && isLocalRevChanged) || wouldOverwriteConversion) {
         // Cả hai cùng sửa tu vi -> XUNG ĐỘT, KHÔNG ghi đè, bật cờ attention
         hasAttention = true;
         attentionReason = 'cultivation_conflict';
@@ -843,17 +850,19 @@ export async function runAutoSync(customSupabase = null, options = {}) {
             }
           } else if (occRes.status === 'CONFLICT') {
             clearPendingCultivationRequest();
-            hasAttention = true;
-            attentionReason = 'cultivation_conflict';
-            logSyncEvent({ level: 'warn', src: syncSource, evt: 'cultivation_conflict' });
-            if (!ledger.cultivation) ledger.cultivation = {};
-            ledger.cultivation.conflictPending = true;
-            backupCultivationState(localState);
-            setCultivationConflictState({
-              local: localState,
-              cloud: occRes.current_cloud,
-              detectedAt: Date.now(),
-            });
+            if (!canAdoptLegacyPhoiConversion(getCultivationState('real'), occRes.current_cloud, ledger.cultivation)) {
+              hasAttention = true;
+              attentionReason = 'cultivation_conflict';
+              logSyncEvent({ level: 'warn', src: syncSource, evt: 'cultivation_conflict' });
+              if (!ledger.cultivation) ledger.cultivation = {};
+              ledger.cultivation.conflictPending = true;
+              backupCultivationState(localState);
+              setCultivationConflictState({
+                local: localState,
+                cloud: occRes.current_cloud,
+                detectedAt: Date.now(),
+              });
+            }
           } else if (occRes.status === 'MAINTENANCE') {
             console.warn('Đồng bộ tu vi đang tạm bảo trì:', occRes.message);
           } else {

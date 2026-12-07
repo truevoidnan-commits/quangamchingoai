@@ -35,6 +35,7 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
     breakthroughToTrucCo,
     breakthroughToKimDan,
     breakthroughToLinhTang,
+    descendFromLinhTang,
     assignDaoAnhToLinhTang,
     activateKimDanTrialV2,
     endKimDanTrialV2,
@@ -1589,7 +1590,13 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {/* 1. NÚT ĐỘT PHÁ LINH TÀNG NỔI BẬT HÀNG ĐẦU */}
                 <button
-                  onClick={() => setIsLinhTangModalOpen(true)}
+                  onClick={() => {
+                    if (cultivation?.linhTangSuspended) {
+                      handleConfirmBreakthroughLinhTang();
+                    } else {
+                      setIsLinhTangModalOpen(true);
+                    }
+                  }}
                   style={{
                     padding: '14px 18px',
                     borderRadius: 12,
@@ -1937,6 +1944,10 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
           combatPower={calculatedCombatPower}
           totalExp={exp}
           onCustomize={() => setIsLinhTangModalOpen(true)}
+          onDescend={() => {
+            descendFromLinhTang();
+            setActiveRealmView(null);
+          }}
         />
       )}
 

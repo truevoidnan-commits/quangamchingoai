@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   getCultivationState,
   saveCultivationState,
   clearUnreadDrops,
   addReadingProgress,
+  descendFromLinhTang,
+  getActiveProfile,
   absorbLifeLamp,
   unequipLifeLamp,
   burnExpForLamp,
@@ -97,8 +99,22 @@ export function useCultivation() {
     return () => window.removeEventListener('cultivation_updated', handleUpdate);
   }, []);
 
+  const activeLinhTangCycle = useRef(null);
   const gainReadingExp = useCallback((novelId, chapterId, wordCount) => {
+    const profile = getActiveProfile();
+    if (getCultivationState(profile).realm === 'linh_tang') {
+      // The Reader's interval updater can run twice in the same turn under StrictMode.
+      const cycle = activeLinhTangCycle.current;
+      if (cycle?.profile === profile && cycle.novelId === novelId && cycle.chapterId === chapterId) return null;
+      activeLinhTangCycle.current = { profile, novelId, chapterId };
+      queueMicrotask(() => { activeLinhTangCycle.current = null; });
+    }
     const res = addReadingProgress(novelId, chapterId, wordCount);
+    if (res.thienDaoEncounter) {
+      window.dispatchEvent(new CustomEvent('thien_dao_encounter', {
+        detail: { ...res.thienDaoEncounter, profile },
+      }));
+    }
     setCultivation({ ...res.state });
     return res;
   }, []);
@@ -416,6 +432,7 @@ export function useCultivation() {
     breakthroughToTrucCo: handleBreakthroughTrucCo,
     breakthroughToKimDan: handleBreakthroughKimDan,
     breakthroughToLinhTang: handleBreakthroughToLinhTang,
+    descendFromLinhTang,
     assignDaoAnhToLinhTang: handleAssignDaoAnhToLinhTang,
     initNextLinhTang: handleInitNextLinhTang,
     attachThienDaoFromInventory: handleAttachThienDaoFromInventory,

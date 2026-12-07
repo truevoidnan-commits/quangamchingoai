@@ -70,7 +70,10 @@ export default function CultivationWorkspace() {
   const isSwapActive = canSwap && isSwapMode;
 
   return (
-    <div className={`cultivation-workspace ${isFocusMode ? 'focus-mode' : ''} mobile-tab-${mobileTab}`}>
+    <div
+      className={`cultivation-workspace ${isFocusMode ? 'focus-mode' : ''} mobile-tab-${mobileTab}`}
+      data-linh-tang-suspended={cultivation?.linhTangSuspended || undefined}
+    >
       
       {/* Mobile Top Navigation Tabs */}
       <div className="cultivation-mobile-tabs">

@@ -579,6 +579,16 @@ export async function commitCultivationOCC(supabase, userId, {
   }
 }
 
+// Only a conversion performed on the last synced snapshot can be discarded automatically.
+export function canAdoptLegacyPhoiConversion(local, cloud, ledger) {
+  const receipt = local?.thienDaoPhoiLegacyConversion;
+  const peerReceipt = cloud?.state?.thienDaoPhoiLegacyConversion;
+  const cloudRev = ledger?.lastSyncedRev || 0;
+  const localSeq = ledger?.lastSyncedLocalSeq ?? cloudRev;
+  return Boolean(receipt?.id && peerReceipt?.id && receipt.id !== peerReceipt.id && cloud.rev > cloudRev
+    && local._seq === receipt.localSeq && receipt.localSeq === localSeq + 1);
+}
+
 /**
  * Hòa giải pending cultivation request trước khi pull hoặc push
  * Đảm bảo: nếu có request đang dở dang (do rớt mạng hoặc crash trang),
@@ -641,6 +651,9 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
     } else if (occRes.status === 'CONFLICT') {
       clearPendingCultivationRequest();
       const currentLocal = getCultivationState();
+      if (canAdoptLegacyPhoiConversion(currentLocal, occRes.current_cloud, ledger.cultivation)) {
+        return { hasPending: true, reconciled: true, committed: false };
+      }
       backupCultivationState(currentLocal);
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
@@ -696,8 +709,9 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     .eq('user_id', userId)
     .single();
 
+  if (getActiveProfile() !== 'real') return { skipped: true, reason: 'Sandbox profile never synced' };
   const ledger = passedLedger || getSyncLedger();
-  const localState = getCultivationState();
+  const localState = getCultivationState('real');
   let localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
     ? localState._seq
     : (typeof localState?._rev === 'number' && !isNaN(localState._rev) ? localState._rev : 0);
@@ -783,6 +797,15 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   };
 
   const pushLocalCultivation = async (overrideExpectedRev = null) => {
+    const cloudReceipt = cloudCultivation?.state?.thienDaoPhoiLegacyConversion;
+    if (cloudReceipt && cloudReceipt.id !== localState.thienDaoPhoiLegacyConversion?.id) {
+      if (canAdoptLegacyPhoiConversion(getCultivationState('real'), cloudCultivation, ledger.cultivation)) {
+        applyCloudCultivation(cloudCultivation);
+        return { updatedFromCloud: true };
+      }
+      return { conflict: true, skipped: true, reason: 'legacy_phoi_snapshot_requires_reconciliation' };
+    }
+
     let pendingReq = getPendingCultivationRequest();
 
     // Nếu đã có pendingReq từ trước và không bị override thì tái sử dụng nguyên vẹn:
@@ -854,6 +877,9 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       return { pushedToCloud: true, rev: committedRev, idempotentReplay: Boolean(occRes.idempotent_replay) };
     } else if (occRes.status === 'CONFLICT') {
       clearPendingCultivationRequest();
+      if (canAdoptLegacyPhoiConversion(getCultivationState('real'), occRes.current_cloud, ledger.cultivation)) {
+        return { skipped: true, retry: true };
+      }
       backupCultivationState(localState);
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
@@ -875,6 +901,9 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
 
   if (mode === 'cloud_master') {
     if (cloudCultivation && cloudCultivation.state) {
+      if (localState.thienDaoPhoiLegacyConversion && cloudRev < lastSyncedRev) {
+        return { skipped: true, reason: 'cloud_not_newer' };
+      }
       applyCloudCultivation(cloudCultivation);
       return { updatedFromCloud: true };
     }
@@ -882,8 +911,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   }
 
   if (mode === 'local_master') {
-    const res = await pushLocalCultivation(cloudRev);
-    return { pushedToCloud: true, ...res };
+    return pushLocalCultivation(cloudRev);
   }
 
   // Máy hoàn toàn trống mà cloud có -> lấy cloud
@@ -907,6 +935,11 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   const isCloudRevChanged = cloudRev > lastSyncedRev;
   const isCloudPendingChanged = cloudRev === lastSyncedRev && (cloudCultivation?.updated_at || 0) > (ledger.cultivation?.lastCloudUpdatedAt || 0) && cloudPending !== lastSyncedPending;
   const isCloudChanged = isCloudRevChanged || isCloudPendingChanged;
+
+  if (canAdoptLegacyPhoiConversion(localState, cloudCultivation, ledger.cultivation)) {
+    applyCloudCultivation(cloudCultivation);
+    return { updatedFromCloud: true };
+  }
 
   const isLocalRevChanged = localSeq > lastSyncedLocalSeq;
   const isLocalPendingChanged = localPending !== lastSyncedPending;
@@ -940,7 +973,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     } else if (choice === 'local') {
       // Người dùng chọn "Giữ bản trên máy này": Gửi expected_rev = cloudRev (Cloud rev mới nhất vừa hiển thị)!
       const res = await pushLocalCultivation(cloudRev);
-      return { pushedToCloud: true, conflictResolved: true, ...res };
+      return { ...res, conflictResolved: !res.skipped && !res.conflict };
     } else {
       // Mặc định 'skip', lưu conflict state
       backupCultivationState(localState);
@@ -970,8 +1003,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
         return { noop: true, throttledPending: true };
       }
     }
-    const res = await pushLocalCultivation();
-    return { pushedToCloud: true, ...res };
+    return pushLocalCultivation();
   }
 
   return { noop: true };

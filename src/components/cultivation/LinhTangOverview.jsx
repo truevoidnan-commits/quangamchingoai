@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from '../ui/Icon';
-import { EXP_PER_THIEN_DAO, EXP_PER_DI_TIEN_LUU, HOA_LO_SPEED_BONUS } from '../../lib/cultivation';
+import { EXP_PER_THIEN_DAO, EXP_PER_DI_TIEN_LUU, HOA_LO_SPEED_BONUS, canDescendFromLinhTang, getActiveProfile } from '../../lib/cultivation';
 import { DAO_ANH_LIST, getDaoAnhElementType } from '../../lib/daoAnhData';
 import { resolveGateArtwork } from './linhTangArtwork';
 import styles from './LinhTangOverview.module.css';
@@ -10,7 +10,7 @@ const number = new Intl.NumberFormat('vi-VN');
 const catalog = DAO_ANH_LIST.map(entry => ({
   ...entry,
   worldName: entry.name.replace(/ Đạo Anh$/, ''),
-  artwork: resolveGateArtwork({ isInitialized: true, artId: entry.sourceId }, false, true),
+  artwork: resolveGateArtwork({ isInitialized: true, artId: entry.sourceId }, true),
 }));
 const initialWorld = catalog.find(entry => entry.sourceId === 'khoi_nguyen_thoi_khong') || catalog[0];
 const normalize = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/đ/g, 'd');
@@ -23,7 +23,7 @@ const worldNotes = {
   ngu_hanh_dai_dong_thien: 'Năm miền địa hình nối nhau quanh thiên bàn đồng. Rừng, thác nước, dãy khoáng thạch, miệng núi lửa và các tháp gió cùng tồn tại trong một tiểu giới.',
 };
 
-export default function LinhTangOverview({ cultivation, combatPower, totalExp, onCustomize }) {
+export default function LinhTangOverview({ cultivation, combatPower, totalExp, onCustomize, onDescend }) {
   const [atlasOpen, setAtlasOpen] = useState(false);
   const gates = cultivation?.linhTangs || [];
   const openCount = gates.filter(gate => gate.isGateOpen).length;
@@ -91,8 +91,62 @@ export default function LinhTangOverview({ cultivation, combatPower, totalExp, o
           </button>
         </div>
       </section>
+      {cultivation?.realm === 'linh_tang' && <LinhTangDescent eligible={canDescendFromLinhTang(cultivation)} onDescend={onDescend} />}
       {atlasOpen && <LinhTangAtlas gates={gates} onClose={() => setAtlasOpen(false)} />}
     </div>
+  );
+}
+
+const descentDestination = 'Nguyên Anh Ngũ Kiếp Đại Viên Mãn';
+
+function LinhTangDescent({ eligible, onDescend }) {
+  const dialogRef = useRef(null);
+  const profileRef = useRef(null);
+  const [error, setError] = useState('');
+
+  const openConfirmation = () => {
+    profileRef.current = getActiveProfile();
+    setError('');
+    dialogRef.current.showModal();
+  };
+  const confirm = () => {
+    if (profileRef.current !== getActiveProfile()) {
+      setError('Hồ sơ đã thay đổi. Hãy hủy và mở lại xác nhận.');
+      return;
+    }
+    try {
+      dialogRef.current.close();
+      onDescend();
+    } catch (err) {
+      setError(err.message);
+      dialogRef.current.showModal();
+    }
+  };
+
+  return (
+    <section className={styles.descentCard}>
+      <h2><Icon name="shield" size={15} /> Ngã Cảnh</h2>
+      <dl className={styles.effectStats}>
+        <div><dt>Hiện tại</dt><dd>Linh Tàng Kỳ</dd></div>
+        <div><dt>Sau Ngã Cảnh</dt><dd>{descentDestination}</dd></div>
+      </dl>
+      <p>Dưỡng Đạo và Hồn Ti tạm dừng. Tiến độ và tài nguyên được bảo lưu khi trở lại Linh Tàng.</p>
+      {!eligible && <p>Cần đủ 13 Đạo Anh Ngũ Kiếp Đại Viên Mãn.</p>}
+      <button type="button" disabled={!eligible} onClick={openConfirmation}>Ngã Cảnh</button>
+      {createPortal(
+        <dialog ref={dialogRef} className={styles.descentDialog} aria-labelledby="linh-tang-descent-title">
+          <h2 id="linh-tang-descent-title">Xác nhận Ngã Cảnh</h2>
+          <p>Trở về {descentDestination}. Cả 13 Đạo Anh, tài nguyên và tiến độ Linh Tàng được giữ nguyên.</p>
+          <p>Dưỡng Đạo và Hồn Ti tiếp tục sau khi đột phá trở lại.</p>
+          {error && <p role="alert">{error}</p>}
+          <div>
+            <form method="dialog"><button autoFocus>Hủy</button></form>
+            <button type="button" onClick={confirm}>Xác nhận Ngã Cảnh</button>
+          </div>
+        </dialog>,
+        document.body,
+      )}
+    </section>
   );
 }
 
