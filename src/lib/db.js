@@ -88,11 +88,34 @@ export async function saveNovel(novel, options = {}) {
   delete next.chapterEdits;
   if (existing?.chapterDeletions) next.chapterDeletions = existing.chapterDeletions;
   if (existing?.chapterEdits) next.chapterEdits = existing.chapterEdits;
+  if (existing?.sourceUrlUpdatedAt) {
+    next.sourceUrl = existing.sourceUrl;
+    next.sourceUrlUpdatedAt = existing.sourceUrlUpdatedAt;
+  }
+  if (options.sourceUrl !== undefined && options.sourceUrl !== (existing?.sourceUrl ?? null)) {
+    next.sourceUrl = options.sourceUrl;
+    next.sourceUrlUpdatedAt = Math.max(Date.now(), (existing?.sourceUrlUpdatedAt || 0) + 1);
+  }
   await store.put(next);
   await tx.done;
   if (options?.markDirty && !options?.skipDirty && novel?.id) {
     markNovelDirty(novel.id, novel.updatedAt || Date.now(), 'novel_save');
   }
+}
+
+export async function applyNovelSourceMetadata(id, sourceUrl, sourceUrlUpdatedAt) {
+  const db = await getDB();
+  const tx = db.transaction('novels', 'readwrite');
+  const novel = await tx.store.get(id);
+  const currentAt = novel?.sourceUrlUpdatedAt || 0;
+  const local = sourceUrlUpdatedAt === undefined;
+  const nextAt = local ? Math.max(Date.now(), currentAt + 1) : sourceUrlUpdatedAt;
+  const changed = novel && nextAt >= currentAt &&
+    (sourceUrl !== (novel.sourceUrl ?? null) || (!local && nextAt !== currentAt));
+  if (changed) await tx.store.put({ ...novel, sourceUrl, sourceUrlUpdatedAt: nextAt });
+  await tx.done;
+  if (changed) notifyLibraryChanged(id);
+  return Boolean(changed);
 }
 
 export async function deleteNovelDB(id, options = {}) {

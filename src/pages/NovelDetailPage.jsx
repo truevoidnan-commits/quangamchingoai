@@ -3,6 +3,7 @@ import { useState, useEffect, useTransition, useCallback, useMemo, useRef, lazy,
 import { useParams, useNavigate } from 'react-router-dom';
 import { getNovel, getChapters, deleteChapterDB, searchChapters } from '../lib/db';
 import { getReadingProgress, updateLibraryItem, getLibrary, isVaultSessionUnlocked } from '../lib/storage';
+import { parseNovelSourceUrl } from '../lib/novelSourceUrl';
 import { pullNovelProgressNow, resyncNovel } from '../lib/sync/syncEngine.js';
 import Icon, { IconRefresh } from '../components/ui/Icon';
 import Footer from '../components/layout/Footer';
@@ -176,6 +177,24 @@ export default function NovelDetailPage() {
   }, [activeNovelId]);
 
   useEffect(() => {
+    let active = true;
+    const refreshSource = async (event) => {
+      if (event.detail?.novelId && event.detail.novelId !== activeNovelId) return;
+      const updated = await getNovel(activeNovelId).catch(() => null);
+      if (active && updated) {
+        setNovel(current => current?.id === activeNovelId && current.sourceUrl !== updated.sourceUrl
+          ? { ...current, sourceUrl: updated.sourceUrl }
+          : current);
+      }
+    };
+    window.addEventListener('tcl_library_changed', refreshSource);
+    return () => {
+      active = false;
+      window.removeEventListener('tcl_library_changed', refreshSource);
+    };
+  }, [activeNovelId]);
+
+  useEffect(() => {
     async function load() {
       try {
         let [n, chs] = await Promise.all([getNovel(activeNovelId), getChapters(activeNovelId)]);
@@ -319,6 +338,7 @@ export default function NovelDetailPage() {
 
   const isSearchActive = searchQuery.trim().length > 0;
   const cleanedDesc = cleanDescriptionText(novel.description, novel.title);
+  const sourceUrl = typeof novel.sourceUrl === 'string' ? parseNovelSourceUrl(novel.sourceUrl) : null;
 
   return (
     <div className={styles.page}>
@@ -471,6 +491,13 @@ export default function NovelDetailPage() {
                     <IconRewind size={15} />
                     <span>Đọc từ đầu</span>
                   </button>
+                )}
+
+                {sourceUrl && (
+                  <a className={`${styles.secondaryBtn} ${styles.sourceLink}`} href={sourceUrl} target="_blank" rel="noopener noreferrer">
+                    <span>Truyện gốc</span>
+                    <Icon name="external-link" size={14} />
+                  </a>
                 )}
 
                 {/* More Actions (⋯) Container */}

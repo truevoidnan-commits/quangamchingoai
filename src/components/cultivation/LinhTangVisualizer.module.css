@@ -105,6 +105,10 @@
   background: #162a3b;
 }
 .portalArtImage { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: center; }
+.gateStatusRow, .gateProgressGroup { display: contents; }
+.gateClosedPicture { position: absolute; inset: 0; }
+.gateClosedPicture .portalArtImage { filter: grayscale(80%) brightness(.35); }
+.gateArchFrameCanOpen .gateClosedPicture .portalArtImage { filter: grayscale(40%) brightness(.6); }
 .artVignetteOverlay, .artVignetteOverlayThanTang {
   position: absolute;
   inset: 0;
@@ -878,7 +882,9 @@
    MOBILE RESPONSIVE & HORIZONTAL CAROUSEL SELECTOR
    ========================================================================= */
 
-.mobileNavigatorBar {
+.mobileNavigatorBar,
+.gateNameInscription,
+.mobileSwipeHint {
   display: none;
 }
 
@@ -1146,4 +1152,697 @@
   .detailBody > .altarSection { border-bottom: 1px solid var(--altar-rule); }
   .detailBody > .altarSection:last-child { border-bottom: 0; }
   .detailBody .altarActionRow button { flex: 1 1 auto; }
+}
+
+@media (min-width: 768px) and (max-width: 1024px) {
+  .mobileGateTabRoman::before { content: 'TÒA '; }
+}
+
+@media (max-width: 767px) {
+  :global(body.has-sandbox-banner .cultivation-workspace):has(.container) {
+    --vault-banner-height: 43px;
+    top: var(--vault-banner-height);
+    height: calc(100dvh - var(--vault-banner-height));
+  }
+  :global(.cultivation-workspace):has(.container) > :global(.cultivation-mobile-tabs) {
+    flex: 0 0 52px;
+    height: 52px;
+    max-height: none;
+    gap: 4px;
+    padding: 3px 6px;
+    background: #101b24;
+    border-bottom: 1px solid #c8ab7340;
+    box-shadow: none;
+  }
+  :global(.cultivation-workspace):has(.container) :global(.mobile-tab-btn),
+  :global(.cultivation-workspace):has(.container) :global(.mobile-nav-btn) {
+    height: 44px;
+    max-height: none;
+    border-radius: 4px;
+  }
+  :global(.cultivation-workspace):has(.container) :global(.mobile-nav-btn) {
+    width: 44px;
+    min-width: 44px;
+  }
+  :global(.cultivation-workspace):has(.container) :global(.mobile-tab-btn.active) {
+    color: #f4d9a3;
+    background: #b48b4230;
+    border-color: #be9d63a0;
+    box-shadow: none;
+  }
+  :global(.cultivation-workspace):has(.container) > :global(.mobile-show) {
+    min-height: 0;
+    --vault-view-height: calc(100dvh - 52px - var(--vault-banner-height, 0px));
+    height: var(--vault-view-height) !important;
+  }
+
+  .container {
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    overflow-y: auto;
+    background:
+      radial-gradient(ellipse at 50% 42%, #294550 0%, transparent 62%),
+      #101b26;
+  }
+  .container::before {
+    inset: 0;
+    background:
+      linear-gradient(180deg, #101b26ed, #101b2630 28%, #101b264d 58%, #101b26 93%),
+      radial-gradient(ellipse at 50% 43%, transparent 9%, #101b2690 72%),
+      url('../../assets/images/linh_tang/vault-blue-sanctum.webp') center 42% / cover no-repeat;
+    mask-image: none;
+  }
+  .pantheonStage {
+    --door-width: clamp(176px, calc((var(--vault-view-height) - 230px) * .68), 410px);
+    --gate-name-size: clamp(19px, 5.25vw, 25px);
+    --door-height: clamp(240px, calc(var(--vault-view-height) - 182.15px - var(--gate-name-size) * 2.44), 610px);
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: center;
+    min-height: max(490px, var(--vault-view-height));
+    padding-block: 10px max(10px, env(safe-area-inset-bottom));
+    box-sizing: border-box;
+  }
+  .mobileNavigatorBar {
+    width: min(calc(100% - 38px), 370px);
+    margin: 4px 0 10px;
+    gap: 4px;
+  }
+  .mobileGateTab {
+    position: relative;
+    gap: 0;
+    padding: 2px 0 4px;
+    border: 0;
+    border-bottom: 1px solid #b8aa8b50;
+    border-radius: 0;
+    color: #c1cbd0;
+    background: transparent;
+  }
+  .mobileGateTabRoman {
+    font: 600 16px / 1.15 var(--font-serif, serif);
+  }
+  .gateOpenStatus { color: #a0dfbf; }
+  .gateClosedStatus { color: #b7c4cb; }
+  .mobileGateTabSelected,
+  .mobileGateTabSelectedGold {
+    border-bottom-color: #e8c681;
+    color: #ffe1a7;
+    background: linear-gradient(0deg, #c59e5430, transparent 90%);
+  }
+  .mobileGateTabSelected .gateOpenStatus,
+  .mobileGateTabSelectedGold .gateOpenStatus { color: #b4e8ce; }
+  .mobileGateTabSelected .gateClosedStatus,
+  .mobileGateTabSelectedGold .gateClosedStatus { color: #f0d8b4; }
+  .mobileGateTab[aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    bottom: -3px;
+    left: calc(50% - 2px);
+    width: 4px;
+    height: 4px;
+    background: #ffe1a7;
+    transform: rotate(45deg);
+  }
+  .gatesRow {
+    flex: none;
+    min-height: 0;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+    overflow-y: hidden;
+  }
+  .celestialGateEntity {
+    flex: 0 0 100%;
+    align-items: center;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .celestialGateEntity:hover,
+  .selectedGateEntity { box-shadow: none; }
+  .celestialGateEntity:focus-visible { outline-offset: -3px; }
+  .gateArchFrame {
+    --gate-etch: #b1c9cc55;
+    --seal-rune: #a4cdd38a;
+    --seal-glow: #8ebcc04d;
+    --seal-ink: #b9d9dc;
+    --stone-light: brightness(1.07);
+    --revealed-light: #b4d3d84a;
+    flex: none;
+    width: min(calc(100% - 12px), calc(var(--door-width) + 32px));
+    height: var(--door-height);
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  .gateArchFrame:has(.closedGateChainsLayer) {
+    --stone-light: brightness(.99);
+    --revealed-light: #8ebcc033;
+  }
+  .gateArchFrameUninit {
+    --gate-etch: #8fabb34f;
+    --seal-rune: #8ab5c288;
+    --seal-glow: #6ba4b744;
+    --seal-ink: #adc8d3;
+    --revealed-light: #7da6bc1f;
+  }
+  .gateArchFrameUninit:has(.closedGateChainsLayer) {
+    --stone-light: brightness(.83);
+  }
+  .gateArchFrameThanTang, .gateArchFrameThanThai {
+    --gate-etch: #cfb98a65;
+    --seal-rune: #e0bc7ba8;
+    --seal-glow: #d2a56b52;
+    --seal-ink: #eed3a7;
+    --stone-light: brightness(1.07) sepia(.27);
+    --revealed-light: #d9b77c46;
+  }
+  :is(.gateArchFrameThanTang, .gateArchFrameThanThai):has(.closedGateChainsLayer) {
+    --stone-light: brightness(.98) sepia(.16);
+    --revealed-light: #d9b77c35;
+  }
+  .gateArchFrame::after {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    pointer-events: none;
+    background: url('../../assets/images/linh_tang/mobile-gate-architecture.webp') center / 100% 100% no-repeat;
+    filter: var(--stone-light) drop-shadow(0 5px 5px #060d18aa);
+  }
+  .gateArchFrame .portalArtCanvas {
+    position: absolute;
+    /* Keep the clipped canvas behind the stone at every edge of the aperture. */
+    inset: 8% 11% 8%;
+    width: auto;
+    height: auto;
+    clip-path: polygon(50% 0, 68% 3%, 89% 13%, 100% 25%, 100% 100%, 0 100%, 0 25%, 11% 13%, 32% 3%);
+  }
+  .gateArchFrame .portalArtCanvas::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(90deg, #07111c7a 2%, var(--revealed-light) 5%, transparent 13% 87%, var(--revealed-light) 95%, #07111c7a 98%),
+      linear-gradient(180deg, transparent 87%, #08111c8a);
+  }
+  .portalArtImage { object-fit: cover; }
+  .gateClosedPicture .portalArtImage { filter: brightness(.78); }
+  .gateArchFrameCanOpen .gateClosedPicture .portalArtImage { filter: brightness(.96); }
+  .artVignetteOverlay,
+  .artVignetteOverlayThanTang {
+    background: linear-gradient(180deg, #0e1b2938, transparent 23% 82%, #0e1b29a6);
+  }
+  .gateArchFrameUninit .artVignetteOverlay {
+    background:
+      linear-gradient(180deg, transparent 15%, #9fc9d05c 40%, #9fc9d04a 60%, transparent 82%) center / 1px 68% no-repeat,
+      radial-gradient(ellipse 72% 9% at 44% 91%, #779ba736, transparent 100%),
+      radial-gradient(ellipse 54% 6% at 69% 96%, #9eb7bf2b, transparent 100%),
+      linear-gradient(180deg, #0e1b2938, transparent 23% 82%, #0e1b2966);
+  }
+  .closedGateChainsLayer::before,
+  .closedGateChainsLayer::after {
+    content: '';
+    position: absolute;
+    border-radius: 50%;
+  }
+  .closedGateChainsLayer::before {
+    width: 100px;
+    height: 100px;
+    border: 1px solid var(--gate-etch);
+    box-shadow: inset 0 0 22px -9px var(--seal-glow);
+  }
+  .closedGateChainsLayer::after {
+    width: 92px;
+    height: 92px;
+    background: repeating-conic-gradient(
+      from -2deg,
+      var(--seal-rune) 0deg 2deg, transparent 2deg 7deg,
+      var(--seal-rune) 7deg 8deg, transparent 8deg 30deg
+    );
+    mask-image: radial-gradient(circle closest-side, transparent 75%, #000 76% 89%, transparent 90%);
+  }
+  .closedSealingAmulet {
+    z-index: 1;
+    border-width: 1px;
+    border-color: var(--seal-rune);
+    color: var(--seal-ink);
+    background: radial-gradient(circle, var(--seal-glow), #101923f5 82%);
+    box-shadow: 0 0 16px var(--seal-glow), 0 0 0 5px #10192366, 0 0 0 6px var(--gate-etch);
+  }
+  .gateLabelBlock {
+    flex: 1 0 auto;
+    min-height: 108px;
+    gap: 3px;
+    padding: 8px 14px 0;
+    background: linear-gradient(90deg, transparent, #101b26bd 24% 76%, transparent);
+  }
+  .gateTierIndex {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10px;
+    letter-spacing: .18em;
+  }
+  .gateTierIndex::before,
+  .gateTierIndex::after {
+    content: '';
+    width: 20px;
+    height: 1px;
+    background: #c9ad756e;
+  }
+  .gateMainName {
+    max-width: min(100%, 30ch);
+    font: 700 var(--gate-name-size) / 1.22 var(--font-serif, serif);
+    text-wrap: balance;
+  }
+  .gateSource { font-size: 12px; }
+  .gateSource[data-repeated='true'] { display: none; }
+  .gateStatusRow, .gateProgressGroup {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .gateStatusRow { min-height: 22px; }
+  .gateBadgesRow { margin-top: 0; }
+  .gateProgressGroup .pedestalProgressTrack {
+    width: clamp(46px, 17vw, 72px);
+    margin: 0;
+  }
+  .container .gateBadgesRow > span {
+    padding: 2px 6px;
+    border: 0;
+    background: transparent;
+    color: #e4c68d;
+    letter-spacing: .12em;
+    box-shadow: none;
+  }
+  .container .gateBadgesRow > .typePillLocked { color: #c3cdd1; }
+  .pedestalInitBtn { min-height: 44px; margin-top: 0; }
+  .mobileSwipeHint {
+    display: block;
+    margin: auto 0 0;
+    padding-top: 10px;
+    color: #bfccd3;
+    font-size: 11px;
+    letter-spacing: .035em;
+    text-align: center;
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .container .cauldronFlame { animation: none; }
+}
+
+@media (min-width: 1025px) {
+  .container {
+    justify-content: safe center;
+    height: 100%;
+    overflow-y: auto;
+    padding: clamp(14px, 2.25svh, 27px) clamp(4px, .4vw, 8px);
+    background: #102030;
+  }
+  .container::before {
+    background:
+      linear-gradient(180deg, #0b1525a8, transparent 32%, #1124351f 55%, #112233c9 85%, #102030),
+      radial-gradient(ellipse at 50% 49%, transparent 24%, #0c1725a6 100%),
+      url('../../assets/images/linh_tang/vault-blue-sanctum.webp') center 44% / cover no-repeat;
+    mask-image: none;
+  }
+  .pantheonStage {
+    container-type: inline-size;
+    max-width: 1600px;
+    flex: none;
+    margin-block-end: clamp(8px, 2svh, 24px);
+  }
+  .gatesRow {
+    --hall-gap: clamp(6px, .7cqw, 12px);
+    --caption-source-leading: 0px;
+    /* Reserve the height of a five-column row at the native frame ratio. */
+    --hall-gate-height: min(calc((100cqw - 4 * var(--hall-gap)) * 1200 / 2490), calc(100svh - 174px), 740px);
+    gap: var(--hall-gap);
+    isolation: isolate;
+  }
+  .gatesRow:has(.gateSource:not([data-repeated='true'])) { --caption-source-leading: 13px; }
+  .gatesRow::before {
+    content: '';
+    position: absolute;
+    inset: calc(var(--hall-gate-height) - 26px) -5px 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 50% 36% at 50% 16%, #96b4c131, transparent 100%),
+      radial-gradient(ellipse 70% 56% at 50% 29%, #060c16a6, transparent 100%);
+  }
+  .celestialGateEntity,
+  .celestialGateEntity:hover,
+  .selectedGateEntity {
+    border: 0;
+    border-radius: 0;
+    align-items: center;
+    background: none;
+    box-shadow: none;
+  }
+  .celestialGateEntity:focus-visible { outline-offset: -2px; }
+  .gateArchFrame {
+    --stone-light: brightness(1.04);
+    --interior-light: #adccd54a;
+    --seal-tone: #95b7c7;
+    flex: none;
+    width: min(100%, calc(var(--hall-gate-height) * 498 / 1200));
+    height: auto;
+    aspect-ratio: 498 / 1200;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+    background: none;
+  }
+  .gateArchFrameThanTang, .gateArchFrameThanThai {
+    --stone-light: brightness(1.05) sepia(.28);
+    --interior-light: #e5c68c4d;
+    --seal-tone: #dec28a;
+  }
+  .gateArchFrameUninit {
+    --stone-light: brightness(.86);
+    --interior-light: #8cbdcf27;
+  }
+  .gateArchFrameCanOpen {
+    --stone-light: brightness(1);
+    --interior-light: #a9d7df3c;
+  }
+  .celestialGateEntity:is([role='button'], :has(.gateArchFrameCanOpen)):hover .gateArchFrame {
+    --stone-light: brightness(1.12);
+  }
+  .celestialGateEntity[role='button']:hover :is(.gateArchFrameThanTang, .gateArchFrameThanThai) {
+    --stone-light: brightness(1.12) sepia(.28);
+  }
+  .gateArchFrame::before,
+  .gateArchFrame::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+  }
+  .gateArchFrame::before {
+    inset: auto -8% -11px;
+    height: 9%;
+    background: radial-gradient(ellipse, #010611a8 10%, transparent 70%);
+  }
+  .gateArchFrame::after {
+    inset: 0;
+    z-index: 2;
+    background: url('../../assets/images/linh_tang/desktop-gate-architecture.webp') center / contain no-repeat;
+    filter: var(--stone-light) drop-shadow(1px 6px 6px #050d18aa);
+    transition: filter 150ms ease;
+  }
+  .gateArchFrame .portalArtCanvas {
+    position: absolute;
+    inset: 8% 13% 4.8%;
+    width: auto;
+    height: auto;
+    clip-path: polygon(50% 0, 72% 2%, 91% 8%, 100% 16%, 100% 100%, 0 100%, 0 16%, 9% 8%, 28% 2%);
+  }
+  .gateArchFrame .portalArtCanvas::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(90deg, #070f1c9c, var(--interior-light) 6%, transparent 18% 82%, var(--interior-light) 94%, #070f1c9c),
+      linear-gradient(180deg, #09132472, transparent 18% 83%, #071321a8);
+  }
+  .gateClosedPicture .portalArtImage { filter: brightness(.73); }
+  .gateArchFrameCanOpen .gateClosedPicture .portalArtImage { filter: brightness(.94); }
+  .closedGateChainsLayer::before {
+    content: '';
+    position: absolute;
+    width: 72px;
+    height: 72px;
+    border: 1px solid var(--seal-tone);
+    border-radius: 50%;
+    opacity: .33;
+  }
+  .closedSealingAmulet {
+    border: 1px solid var(--seal-tone);
+    color: var(--seal-tone);
+    background: radial-gradient(circle, var(--interior-light), #101923f5 78%);
+    box-shadow: 0 0 14px var(--interior-light);
+  }
+  .gateLabelBlock {
+    --caption-leading: clamp(16px, 1.35vw, 20px);
+    display: grid;
+    grid-template-rows: 12px calc(2 * var(--caption-leading)) var(--caption-source-leading) 45px;
+    align-items: start;
+    justify-items: center;
+    gap: 4px;
+    padding: 11px 4px 0;
+  }
+  .gateTierIndex {
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #c2ab80;
+    font: 600 9px / 12px system-ui, sans-serif;
+    letter-spacing: .16em;
+  }
+  .gateTierIndex::before, .gateTierIndex::after {
+    content: '';
+    width: 10px;
+    height: 1px;
+    background: #bba98059;
+  }
+  .gateMainName {
+    grid-row: 2;
+    align-self: center;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    max-width: 100%;
+    font: 600 clamp(12px, 1vw, 16px) / var(--caption-leading) var(--font-serif, serif);
+    text-wrap: balance;
+  }
+  .gateMainName:has(.gateNameInscription) .gateNameFull { display: none; }
+  .gateNameInscription { display: inline; }
+  .gateSource { grid-row: 3; }
+  .gateSource, .gateStatusRow > .stateTextLocked {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: #abbec9;
+    font: 10px / 13px system-ui, sans-serif;
+  }
+  .gateSource[data-repeated='true'] { display: none; }
+  .gateStatusRow {
+    grid-row: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    gap: 5px;
+  }
+  .gateStatusRow:has(.stateTextLocked) { flex-direction: column; }
+  .gateStatusRow:has(.gateProgressGroup) { width: 100%; flex-direction: column; }
+  .gateBadgesRow { margin: 0; }
+  .container .gateBadgesRow > span {
+    padding: 3px 5px;
+    border: 0;
+    border-block: 1px solid #af986655;
+    border-radius: 0;
+    color: #e1cc9f;
+    background: none;
+    box-shadow: none;
+    font: 600 9px / 1.15 system-ui, sans-serif;
+    letter-spacing: .06em;
+  }
+  .container .gateBadgesRow > .typePillBiTang,
+  .container .gateBadgesRow > .typePillLocked {
+    border-color: #9fb7c53d;
+    color: #c3d3db;
+    background: none;
+  }
+  .gateStatusRow:has(.pedestalInitBtn) .gateBadgesRow > .typePillLocked {
+    border-color: #9ebcb448;
+    color: #bdd9cf;
+    background: none;
+  }
+  .gateProgressGroup {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    width: min(100%, 186px);
+    gap: 6px;
+  }
+  .gateProgressGroup .stateTextProgress {
+    font: 500 10px / 13px system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .gateProgressGroup .pedestalProgressTrack {
+    width: 100%;
+    height: 5px;
+    border: 1px solid #91a6b23d;
+    background: #101c2a;
+    margin: 0;
+  }
+  .gateProgressGroup .pedestalProgressBar { box-shadow: none; }
+  .pedestalInitBtn {
+    min-height: 26px;
+    margin: 0;
+    padding: 4px 6px;
+    border-color: #9c895b9c;
+    border-radius: 4px;
+    background: #202c35;
+    box-shadow: none;
+    color: #f0d6a3;
+    font: 600 10px / 1.15 system-ui, sans-serif;
+    white-space: nowrap;
+  }
+  .pedestalInitBtn:hover {
+    background: #34424a;
+    box-shadow: none;
+  }
+}
+
+.foundry {
+  position: fixed;
+  inset: 0;
+  width: min(820px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid #a795716f;
+  border-radius: 12px;
+  color: #f1e8d6;
+  background: linear-gradient(150deg, #243649, #121e2d 70%);
+  box-shadow: 0 18px 70px #030a13b8;
+}
+.foundry[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.foundry::backdrop { background: #08101cbb; }
+.foundryHeader, .foundryFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 18px;
+}
+.foundryHeader { border-bottom: 1px solid #ab976d4f; }
+.foundryHeader p, .foundryElement {
+  margin: 0 0 3px;
+  color: #ddc28e;
+  font-size: 11px;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+.foundryHeader h2 { margin: 0; font-size: clamp(20px, 4vw, 27px); line-height: 1.2; }
+.foundryHeader button { position: static; flex: none; }
+.foundryBody {
+  display: grid;
+  grid-template-columns: minmax(175px, 1fr) minmax(0, 2.2fr);
+  min-height: 0;
+}
+.foundryList {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+  border-right: 1px solid #ab976d4f;
+  background: #111d2bb0;
+}
+.foundryList button {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #e6e1d6;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.foundryList button span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.foundryList button[aria-pressed='true'] {
+  color: #fae4b5;
+  border-color: #ad956985;
+  background: #bda27320;
+}
+.foundryList img, .foundryPreview > img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  object-fit: cover;
+}
+.foundryPreview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.foundryPreview > img {
+  max-height: 52dvh;
+  object-fit: contain;
+  background: #101a27;
+}
+.foundryPreview h3 { margin: 4px 0 8px; color: #f0d8a6; font-size: 18px; line-height: 1.25; }
+.foundryPreview p:not(.foundryElement) { margin: 0; color: #c1cdd6; font-size: 13px; line-height: 1.5; }
+.foundryFooter { justify-content: flex-end; border-top: 1px solid #ab976d4f; background: #131f2f; }
+.foundryFooter p { margin: 0 auto 0 0; color: #ffd5bd; font-size: 13px; }
+.foundryFooter button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid #d8b87d;
+  border-radius: 5px;
+  color: #221b13;
+  background: #e1c48a;
+  font-weight: 700;
+  cursor: pointer;
+}
+.foundry button:focus-visible { outline: 2px solid #f4d79e; outline-offset: -2px; }
+
+@media (max-width: 650px) {
+  .foundry { width: calc(100% - 14px); max-height: calc(100dvh - 14px); }
+  .foundryHeader, .foundryFooter { padding: 8px 10px; }
+  .foundryBody { display: flex; flex-direction: column; overflow: auto; }
+  .foundryPreview { order: -1; overflow: visible; padding: 10px; gap: 10px; }
+  .foundryPreview > img { max-height: 32dvh; }
+  .foundryPreview h3 { font-size: 15px; }
+  .foundryList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible;
+    padding: 8px 10px;
+    border-top: 1px solid #ab976d4f;
+    border-right: 0;
+  }
+  .foundryList button { grid-template-columns: 34px minmax(0, 1fr); font-size: 11px; }
+}
+
+@media (min-width: 1025px) and (prefers-reduced-motion: reduce) {
+  .gateArchFrame::after { transition: none; }
 }
