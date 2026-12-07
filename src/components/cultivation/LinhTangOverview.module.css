@@ -224,3 +224,56 @@
   .worldFrame img { height: clamp(190px, 40dvh, 390px); }
   .exhibitNotes { padding: 0 4px 8px; }
 }
+
+.descentCard p { margin: 8px 0; }
+.descentCard button, .descentDialog button {
+  padding: 6px 12px;
+  border: 1px solid #6d5652;
+  border-radius: 6px;
+  color: #f5d6ca;
+  background: #342529;
+  font: inherit;
+  cursor: pointer;
+}
+.descentCard button:disabled { opacity: .5; cursor: default; }
+.descentDialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(28rem, calc(100% - 28px));
+  padding: 20px;
+  border: 1px solid #6b6050;
+  border-radius: 12px;
+  background: #171d28;
+  color: #e8decf;
+}
+.descentDialog::backdrop { background: rgba(5, 8, 15, .72); }
+.descentDialog h2 { margin: 0; font-size: 1.125rem; color: #f0d7a3; }
+.descentDialog p { font-size: .875rem; line-height: 1.55; }
+.descentDialog > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+
+.encounterToast {
+  position: fixed;
+  z-index: 10000;
+  inset-block-end: max(18px, env(safe-area-inset-bottom));
+  inset-inline-end: 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  max-width: calc(100vw - 32px);
+  padding: 11px 14px;
+  border: 1px solid #795e3c;
+  border-radius: 10px;
+  background: #171d28;
+  color: #efddbc;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .42);
+  font-size: .8125rem;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.encounterToast svg { flex: none; color: #e5bd7e; }
+.encounterToast strong, .encounterToast b, .encounterToast span { display: block; }
+.encounterToast strong { color: #e5bd7e; text-transform: uppercase; }
+.encounterToast span { color: #c5bdad; }

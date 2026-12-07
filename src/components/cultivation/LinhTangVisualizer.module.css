@@ -883,7 +883,6 @@
    ========================================================================= */
 
 .mobileNavigatorBar,
-.gateNameInscription,
 .mobileSwipeHint {
   display: none;
 }
@@ -1159,10 +1158,14 @@
 }
 
 @media (max-width: 767px) {
-  :global(body.has-sandbox-banner .cultivation-workspace):has(.container) {
+  :global(body.has-sandbox-banner .cultivation-workspace):has(.container),
+  :global(body.has-sandbox-banner .cultivation-workspace[data-linh-tang-suspended='true']) {
     --vault-banner-height: 43px;
     top: var(--vault-banner-height);
     height: calc(100dvh - var(--vault-banner-height));
+  }
+  :global(body.has-sandbox-banner .cultivation-workspace[data-linh-tang-suspended='true'] > .mobile-show) {
+    height: calc(100dvh - 46px - var(--vault-banner-height)) !important;
   }
   :global(.cultivation-workspace):has(.container) > :global(.cultivation-mobile-tabs) {
     flex: 0 0 52px;
@@ -1632,8 +1635,6 @@
     font: 600 clamp(12px, 1vw, 16px) / var(--caption-leading) var(--font-serif, serif);
     text-wrap: balance;
   }
-  .gateMainName:has(.gateNameInscription) .gateNameFull { display: none; }
-  .gateNameInscription { display: inline; }
   .gateSource { grid-row: 3; }
   .gateSource, .gateStatusRow > .stateTextLocked {
     min-width: 0;

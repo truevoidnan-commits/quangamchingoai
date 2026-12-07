@@ -11,7 +11,6 @@ import {
 import { getLampImageUrl } from '../../lib/artifactIcons';
 import { DAO_ANH_LIST, getDaoAnhElementType } from '../../lib/daoAnhData';
 import { resolveGateArtwork } from './linhTangArtwork';
-import mobileClosedDoor from '../../assets/images/linh_tang/mobile-gate-closed-door.webp';
 import styles from './LinhTangVisualizer.module.css';
 
 const SACRED_GATE_ARTIFACTS = [
@@ -191,7 +190,7 @@ export default function LinhTangVisualizer() {
             if (!tang || !tang.isInitialized) {
               const prevTang = linhTangs.find(t => t.id === slotNum - 1);
               const canOpen = prevTang && prevTang.isGateOpen && isActualLinhTang;
-              const uninitArt = resolveGateArtwork(null, false, false);
+              const uninitArt = resolveGateArtwork(null, false);
 
               return (
                 <div 
@@ -211,10 +210,9 @@ export default function LinhTangVisualizer() {
                     ${canOpen ? styles.gateArchFrameCanOpen : ''}
                   `}>
                     <div className={styles.portalArtCanvas}>
-                      <picture className={styles.gateClosedPicture}>
-                        <source media="(max-width: 767px), (min-width: 1025px)" srcSet={mobileClosedDoor} />
+                      <div className={styles.gateClosedPicture}>
                         <img src={uninitArt} alt="Chưa Khai Mở" className={styles.portalArtImage} />
-                      </picture>
+                      </div>
                       <div className={styles.artVignetteOverlay} />
                       <div className={styles.closedGateChainsLayer}>
                         <div 
@@ -264,9 +262,9 @@ export default function LinhTangVisualizer() {
             const percentThienDao = Math.min(100, Math.floor(((tang.exp || 0) / (tang.maxExp || EXP_PER_THIEN_DAO)) * 100));
             const hasHuyenLo = Boolean(assignedHuyenLo[tang.id]);
             const assignedLamp = hasHuyenLo ? LIFE_LAMPS.find(l => l.id === assignedHuyenLo[tang.id]) : null;
-            const gateArtUrl = resolveGateArtwork(tang, isThanTang, isGateOpen);
+            const gateArtUrl = resolveGateArtwork(tang, isGateOpen);
             const gateName = cleanName(tang.name);
-            const sourceName = tang.sourceDaoAnhName?.replace(/Đạo Anh/gi, '').trim();
+            const sourceName = cleanName(tang.sourceDaoAnhName).replace(/\s+Đạo Anh$/i, '');
             const nameWithoutType = gateName.replace(/\s+(Bí Tàng|Thần Tàng)$/i, '');
             const repeatsSource = sourceName && nameWithoutType.localeCompare(sourceName, 'vi', { sensitivity: 'accent' }) === 0;
 
@@ -296,11 +294,13 @@ export default function LinhTangVisualizer() {
                 `}>
                   {/* CANVAS BỨC TRANH AI TRONG LÒNG CỔNG (TRONG TRẺO, KHÔNG BỊ ĐÈ EMOJI VƯƠNG MIỆN HAY VÒNG ĐỨT) */}
                   <div className={styles.portalArtCanvas}>
-                    <img 
-                      src={gateArtUrl} 
-                      alt={tang.name} 
-                      className={styles.portalArtImage} 
-                    />
+                    {isGateOpen ? (
+                      <img src={gateArtUrl} alt={tang.name} className={styles.portalArtImage} />
+                    ) : (
+                      <div className={styles.gateClosedPicture}>
+                        <img src={gateArtUrl} alt={tang.name} className={styles.portalArtImage} />
+                      </div>
+                    )}
                     <div className={isThanTang ? styles.artVignetteOverlayThanTang : styles.artVignetteOverlay} />
 
                     {/* NẾU CỔNG ĐÓNG (DƯỠNG ĐẠO) */}
@@ -342,13 +342,11 @@ export default function LinhTangVisualizer() {
                     className={`${styles.gateMainName} ${isThanTang ? styles.gateMainNameGold : ''}`}
                     title={gateName}
                   >
-                    <span className={styles.gateNameFull}>{gateName}</span>
-                    <span className={styles.gateNameInscription}>{nameWithoutType}</span>
+                    {nameWithoutType}
                   </div>
-                  {tang.sourceDaoAnhName && (
+                  {sourceName && !repeatsSource && (
                     <div
                       className={styles.gateSource}
-                      data-repeated={repeatsSource ? 'true' : undefined}
                       title={`Đúc từ Đạo Anh: ${tang.sourceDaoAnhName}`}
                     >
                       {sourceName}
@@ -410,7 +408,7 @@ export default function LinhTangVisualizer() {
       {selectedTang && (() => {
         const isThanTang = selectedTang.type === 'than_tang';
         const isGateOpen = selectedTang.isGateOpen;
-        const gateArtUrl = resolveGateArtwork(selectedTang, isThanTang, isGateOpen);
+        const gateArtUrl = resolveGateArtwork(selectedTang, isGateOpen);
         const cleanDaoAnhName = (selectedTang.sourceDaoAnhName || '').replace(/[\[\]]/g, '').replace(/Đạo Anh/gi, '').trim();
         const cleanThienDao = (selectedTang.thienDaoName || 'Thiên Đạo').replace(/[\[\]]/g, '').trim();
         const cleanTangName = cleanName(selectedTang.name);
@@ -671,7 +669,7 @@ export default function LinhTangVisualizer() {
 function LinhTangFoundry({ slot, onClose, onConfirm }) {
   const [artifact, setArtifact] = useState(SACRED_GATE_ARTIFACTS[0]);
   const [error, setError] = useState('');
-  const artwork = art => resolveGateArtwork({ ...art, isInitialized: true }, false, true);
+  const artwork = art => resolveGateArtwork({ ...art, isInitialized: true }, true);
   const element = DAO_ANH_LIST.find(entry => entry.sourceId === artifact.id);
 
   const confirm = () => {
