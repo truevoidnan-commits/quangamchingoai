@@ -56,6 +56,7 @@ import {
   mergeNovelWithCloud,
   pushNovelToCloud,
   syncNovelMetadata,
+  fetchNovelMetadataList,
   commitCultivationOCC,
   reconcilePendingCultivationRequest,
 } from './syncEngine.js';
@@ -446,10 +447,9 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     const localCultivation = getCultivationState();
 
     // 1. Hỏi thăm nhẹ: KHÔNG select cột cover
-    const { data: cloudNovels, error: novelsErr } = await client
-      .from('novels')
-      .select('id, updated_at, content_updated_at, deleted_at, title, chapter_count, content_path, is_hidden')
-      .eq('user_id', userId);
+    const { data: cloudNovels, error: novelsErr } = await fetchNovelMetadataList(
+      client, userId, 'id, updated_at, content_updated_at, deleted_at, title, chapter_count, content_path, is_hidden'
+    );
 
     if (novelsErr) {
       errors.push(`Lỗi tải danh sách truyện từ Cloud: ${novelsErr.message}`);
@@ -573,9 +573,10 @@ export async function runAutoSync(customSupabase = null, options = {}) {
       if (localItem && cloudRow) {
         try {
           const metaRes = await syncNovelMetadata(client, userId, novelId, localItem, cloudRow, ledger);
-          if (metaRes?.applied === 'cloud') {
+          if (metaRes?.applied === 'cloud' || metaRes?.sourceApplied === 'cloud') {
             cloudLibraryModified = true;
-          } else if (metaRes?.applied === 'local') {
+          }
+          if (metaRes?.applied === 'local' || metaRes?.sourceApplied === 'local') {
             pushedScopes.add('library');
           }
         } catch (e) {
@@ -1287,10 +1288,9 @@ export async function quickSyncCloudMetadata(customSupabase = null) {
     const userId = session.user.id;
 
     // Chỉ select id, title, is_hidden, chapter_count, updated_at (KHÔNG select cover và description)
-    const { data: cloudNovels, error } = await client
-      .from('novels')
-      .select('id, title, is_hidden, chapter_count, updated_at')
-      .eq('user_id', userId);
+    const { data: cloudNovels, error } = await fetchNovelMetadataList(
+      client, userId, 'id, title, is_hidden, chapter_count, updated_at, deleted_at'
+    );
 
     if (error || !cloudNovels) return false;
 
@@ -1301,12 +1301,12 @@ export async function quickSyncCloudMetadata(customSupabase = null) {
 
     for (const cloudRow of cloudNovels) {
       const localItem = localMap.get(cloudRow.id);
-      if (localItem) {
-        if ((cloudRow.updated_at || 0) > (localItem.updatedAt || 0)) {
+      if (localItem && !cloudRow.deleted_at) {
+        if (cloudRow.source_url_updated_at > 0 || (cloudRow.updated_at || 0) > (localItem.updatedAt || 0)) {
           try {
             // syncNovelMetadata tự lấy cover/description đầy đủ cho đúng một truyện khi cần
-            const res = await syncNovelMetadata(client, userId, cloudRow.id, localItem, cloudRow, ledger);
-            if (res?.applied === 'cloud') {
+            const res = await syncNovelMetadata(client, userId, cloudRow.id, localItem, cloudRow, ledger, { pullOnly: true });
+            if (res?.applied === 'cloud' || res?.sourceApplied === 'cloud') {
               changed = true;
             }
           } catch (e) {

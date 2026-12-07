@@ -1420,6 +1420,9 @@ export function isGrandCompletion(state) {
 export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
   const state = getCultivationState();
   const isLinhTang = state.realm === 'linh_tang';
+  if (isLinhTang && (typeof novelId === 'number' || novelId === 'debug_novel')) {
+    return { state, gainedExp: 0, gainedThienMenh: 0 };
+  }
   let gainedExp = 0;
 
   if (typeof novelId === 'number') {

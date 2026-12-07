@@ -251,6 +251,8 @@
   color: #ffffff;
 }
 
+.sourceLink { box-sizing: border-box; text-decoration: none; }
+
 /* More Actions Button & Popover */
 .moreActionsContainer {
   position: relative;
@@ -1338,6 +1340,20 @@
   .sectionWrap {
     padding: 0 10px;
   }
+}
+
+@media (max-width: 420px) {
+  .actionToolbar:has(.sourceLink) .mainReadBlock { min-width: 0; flex-basis: 100%; }
+  .actionToolbar:has(.sourceLink) .mainReadBtn {
+    max-width: 100%;
+    min-height: 38px;
+    height: auto;
+    padding: 6px 12px;
+    white-space: normal;
+    line-height: 1.25;
+    text-align: left;
+  }
+  .actionToolbar:has(.sourceLink) .mainReadBtn svg { flex: none; }
 }
 
 @keyframes spin {

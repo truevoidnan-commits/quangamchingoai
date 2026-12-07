@@ -9,7 +9,9 @@ import {
   LIFE_LAMPS 
 } from '../../lib/cultivation';
 import { getLampImageUrl } from '../../lib/artifactIcons';
+import { DAO_ANH_LIST, getDaoAnhElementType } from '../../lib/daoAnhData';
 import { resolveGateArtwork } from './linhTangArtwork';
+import mobileClosedDoor from '../../assets/images/linh_tang/mobile-gate-closed-door.webp';
 import styles from './LinhTangVisualizer.module.css';
 
 const SACRED_GATE_ARTIFACTS = [
@@ -62,6 +64,8 @@ const SACRED_GATE_ARTIFACTS = [
     desc: 'Sinh hoá ngũ hành âm dương càn khôn, sinh sôi bất tức, tự thành vũ trụ' 
   },
 ];
+
+const GATE_NUMERALS = ['I', 'II', 'III', 'IV', 'V'];
 
 export default function LinhTangVisualizer() {
   const context = useCultivationContext();
@@ -141,23 +145,10 @@ export default function LinhTangVisualizer() {
   };
 
 
-  const handleSelectArtifactForInit = (art) => {
-    if (!initSlotIndex) return;
-    try {
-      if (initNextLinhTang) {
-        initNextLinhTang(initSlotIndex, art);
-      }
-      setInitSlotIndex(null);
-    } catch (e) {
-      alert(e.message || 'Không thể khai mở Tòa Bí Tàng này.');
-    }
-  };
-
   return (
     <div className={styles.container}>
       {/* SÂN KHẤU 5 CỰ TỌA TÀNG MÔN */}
       <section className={styles.pantheonStage} aria-label="Năm Tàng Môn">
-        {/* THANH ĐIỀU HƯỚNG 5 TÒA TRÊN MOBILE (CÂN ĐỐI 100%, KHÔNG LỆCH) */}
         <div className={styles.mobileNavigatorBar}>
           {Array.from({ length: 5 }).map((_, idx) => {
             const sNum = idx + 1;
@@ -169,14 +160,16 @@ export default function LinhTangVisualizer() {
             return (
               <button
                 key={sNum}
+                type="button"
                 onClick={() => scrollToSlot(sNum)}
+                aria-label={`Tòa ${GATE_NUMERALS[idx]} ${isSlotOpen ? 'Mở' : 'Khóa'}`}
                 aria-pressed={isSelected}
                 className={`
                   ${styles.mobileGateTab} 
                   ${isSelected ? (isThan ? styles.mobileGateTabSelectedGold : styles.mobileGateTabSelected) : ''}
                 `}
               >
-                <span className={styles.mobileGateTabRoman}>{['TÒA I', 'TÒA II', 'TÒA III', 'TÒA IV', 'TÒA V'][idx]}</span>
+                <span className={styles.mobileGateTabRoman}>{GATE_NUMERALS[idx]}</span>
                 <span className={isSlotOpen ? styles.gateOpenStatus : styles.gateClosedStatus}>
                   {isSlotOpen ? 'Mở' : 'Khóa'}
                 </span>
@@ -218,12 +211,10 @@ export default function LinhTangVisualizer() {
                     ${canOpen ? styles.gateArchFrameCanOpen : ''}
                   `}>
                     <div className={styles.portalArtCanvas}>
-                      <img 
-                        src={uninitArt} 
-                        alt="Chưa Khai Mở" 
-                        className={styles.portalArtImage}
-                        style={{ filter: canOpen ? 'grayscale(40%) brightness(0.6)' : 'grayscale(80%) brightness(0.35)' }}
-                      />
+                      <picture className={styles.gateClosedPicture}>
+                        <source media="(max-width: 767px), (min-width: 1025px)" srcSet={mobileClosedDoor} />
+                        <img src={uninitArt} alt="Chưa Khai Mở" className={styles.portalArtImage} />
+                      </picture>
                       <div className={styles.artVignetteOverlay} />
                       <div className={styles.closedGateChainsLayer}>
                         <div 
@@ -241,25 +232,27 @@ export default function LinhTangVisualizer() {
                     <div className={`${styles.gateMainName} ${styles.gateMainNameLocked}`}>
                       Chưa Khai Mở
                     </div>
-                    <div className={styles.gateBadgesRow}>
-                      <span className={`${styles.typePill} ${styles.typePillLocked}`}>
-                        {canOpen ? 'SẴN SÀNG' : 'PHONG CẤM'}
-                      </span>
-                    </div>
+                    <div className={styles.gateStatusRow}>
+                        <div className={styles.gateBadgesRow}>
+                          <span className={`${styles.typePill} ${styles.typePillLocked}`}>
+                            {canOpen ? 'SẴN SÀNG' : 'PHONG CẤM'}
+                          </span>
+                        </div>
 
-                    {canOpen ? (
-                      <button 
-                        className={styles.pedestalInitBtn}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setInitSlotIndex(slotNum);
-                        }}
-                      >
-                        + Khai Mở
-                      </button>
-                    ) : (
-                      <div className={styles.stateTextLocked}>[ Hỗn Độn Phong Cấm ]</div>
-                    )}
+                        {canOpen ? (
+                          <button
+                            className={styles.pedestalInitBtn}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInitSlotIndex(slotNum);
+                            }}
+                          >
+                            + Khai Mở
+                          </button>
+                        ) : (
+                          <div className={styles.stateTextLocked}>[ Hỗn Độn Phong Cấm ]</div>
+                        )}
+                      </div>
                   </div>
                 </div>
               );
@@ -272,6 +265,10 @@ export default function LinhTangVisualizer() {
             const hasHuyenLo = Boolean(assignedHuyenLo[tang.id]);
             const assignedLamp = hasHuyenLo ? LIFE_LAMPS.find(l => l.id === assignedHuyenLo[tang.id]) : null;
             const gateArtUrl = resolveGateArtwork(tang, isThanTang, isGateOpen);
+            const gateName = cleanName(tang.name);
+            const sourceName = tang.sourceDaoAnhName?.replace(/Đạo Anh/gi, '').trim();
+            const nameWithoutType = gateName.replace(/\s+(Bí Tàng|Thần Tàng)$/i, '');
+            const repeatsSource = sourceName && nameWithoutType.localeCompare(sourceName, 'vi', { sensitivity: 'accent' }) === 0;
 
             return (
               <div 
@@ -343,19 +340,22 @@ export default function LinhTangVisualizer() {
                   
                   <div 
                     className={`${styles.gateMainName} ${isThanTang ? styles.gateMainNameGold : ''}`}
-                    title={cleanName(tang.name)}
+                    title={gateName}
                   >
-                    {cleanName(tang.name)}
+                    <span className={styles.gateNameFull}>{gateName}</span>
+                    <span className={styles.gateNameInscription}>{nameWithoutType}</span>
                   </div>
                   {tang.sourceDaoAnhName && (
                     <div
                       className={styles.gateSource}
+                      data-repeated={repeatsSource ? 'true' : undefined}
                       title={`Đúc từ Đạo Anh: ${tang.sourceDaoAnhName}`}
                     >
-                      {tang.sourceDaoAnhName.replace(/Đạo Anh/gi, '').trim()}
+                      {sourceName}
                     </div>
                   )}
 
+                  <div className={styles.gateStatusRow}>
                   {/* 1 HUY HIỆU DUY NHẤT CÂN ĐỐI */}
                   <div className={styles.gateBadgesRow}>
                     {isThanTang ? (
@@ -377,7 +377,7 @@ export default function LinhTangVisualizer() {
 
                   {/* NẾU CHƯA VIÊN MÃN THÌ HIỆN TIẾN ĐỘ DƯỠNG ĐẠO */}
                   {!isGateOpen && (
-                    <>
+                    <div className={styles.gateProgressGroup}>
                       <div className={styles.stateTextProgress}>
                         Dưỡng Đạo: {percentThienDao}%
                       </div>
@@ -387,53 +387,23 @@ export default function LinhTangVisualizer() {
                           style={{ width: `${percentThienDao}%` }}
                         />
                       </div>
-                    </>
+                    </div>
                   )}
+                  </div>
                 </div>
               </div>
             );
           })}
         </div>
+        <p className={styles.mobileSwipeHint}>Vuốt ngang để chuyển Tòa</p>
       </section>
 
-      {/* MODAL 1: CHỌN BẢO VẬT CỔ ĐẠI KHAI TẠNG */}
-      {initSlotIndex && createPortal(
-        <div className={styles.modalOverlay} onClick={() => setInitSlotIndex(null)}>
-          <div className={styles.modalCard} onClick={e => e.stopPropagation()}>
-            <div className={styles.modalHeader}>
-              <div>
-                <h3 className={styles.modalTitle}>
-                  Khai Mở Cự Tọa Thứ {['Nhất', 'Nhị', 'Tam', 'Tứ', 'Ngũ'][initSlotIndex - 1]} · Định Phôi Thế Giới
-                </h3>
-                <p style={{ margin: '4px 0 0 0', fontSize: 13, color: '#94a3b8' }}>
-                  Chọn một bảo vật thần cấp viễn cổ để đúc thành phôi thai linh tàng:
-                </p>
-              </div>
-              <button className={styles.modalCloseBtn} onClick={() => setInitSlotIndex(null)}>✕</button>
-            </div>
-
-            <div className={styles.artifactGrid}>
-              {SACRED_GATE_ARTIFACTS.map(art => {
-                const imgUrl = resolveGateArtwork({ ...art, isInitialized: true }, false, true);
-                return (
-                  <div 
-                    key={art.id} 
-                    className={styles.artifactCard}
-                    onClick={() => handleSelectArtifactForInit(art)}
-                  >
-                    <img src={imgUrl} alt={art.name} className={styles.artifactThumb} />
-                    <div className={styles.artifactCardName}>{art.name}</div>
-                    <div className={styles.artifactCardDesc}>{art.desc}</div>
-                    <button className={styles.primaryBtn} style={{ marginTop: 8, width: '100%', fontSize: 11 }}>
-                      Khai Mở Tòa Này
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>,
-        document.body
+      {initSlotIndex && (
+        <LinhTangFoundry
+          slot={initSlotIndex}
+          onClose={() => setInitSlotIndex(null)}
+          onConfirm={artifact => initNextLinhTang(initSlotIndex, artifact)}
+        />
       )}
 
       {/* MODAL 2: TẾ ĐÀN QUẢN LÝ CHI TIẾT TÀNG MÔN */}
@@ -698,7 +668,64 @@ export default function LinhTangVisualizer() {
   );
 }
 
-function LinhTangDetail({ children, onClose }) {
+function LinhTangFoundry({ slot, onClose, onConfirm }) {
+  const [artifact, setArtifact] = useState(SACRED_GATE_ARTIFACTS[0]);
+  const [error, setError] = useState('');
+  const artwork = art => resolveGateArtwork({ ...art, isInitialized: true }, false, true);
+  const element = DAO_ANH_LIST.find(entry => entry.sourceId === artifact.id);
+
+  const confirm = () => {
+    try {
+      onConfirm(artifact);
+      onClose();
+    } catch (e) {
+      setError(e.message || 'Không thể khai mở Tòa Bí Tàng này.');
+    }
+  };
+
+  return (
+    <LinhTangDetail className={styles.foundry} titleId="linh-tang-foundry-title" onClose={onClose}>
+      <header className={styles.foundryHeader}>
+        <div>
+          <p>Tòa {GATE_NUMERALS[slot - 1]}</p>
+          <h2 id="linh-tang-foundry-title">Định Phôi Thế Giới</h2>
+        </div>
+        <button type="button" className={styles.detailClose} aria-label="Đóng" onClick={onClose} autoFocus>
+          <Icon name="x" size={20} />
+        </button>
+      </header>
+      <div className={styles.foundryBody}>
+        <div className={styles.foundryList} aria-label="Bảo vật định phôi">
+          {SACRED_GATE_ARTIFACTS.map(art => (
+            <button
+              type="button"
+              key={art.id}
+              aria-pressed={art === artifact}
+              onClick={() => { setArtifact(art); setError(''); }}
+            >
+              <img src={artwork(art)} alt="" />
+              <span>{art.name}</span>
+            </button>
+          ))}
+        </div>
+        <article className={styles.foundryPreview}>
+          <img src={artwork(artifact)} alt={artifact.name} />
+          <div>
+            {element?.category && <p className={styles.foundryElement}>{getDaoAnhElementType(element.category).name}</p>}
+            <h3>{artifact.name}</h3>
+            <p>{artifact.desc}</p>
+          </div>
+        </article>
+      </div>
+      <footer className={styles.foundryFooter}>
+        {error && <p role="alert">{error}</p>}
+        <button type="button" onClick={confirm}>Khai Mở</button>
+      </footer>
+    </LinhTangDetail>
+  );
+}
+
+function LinhTangDetail({ children, onClose, className = styles.detailDialog, titleId = 'linh-tang-detail-title' }) {
   const dialogRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -714,8 +741,8 @@ function LinhTangDetail({ children, onClose }) {
   return createPortal(
     <dialog
       ref={dialogRef}
-      className={styles.detailDialog}
-      aria-labelledby="linh-tang-detail-title"
+      className={className}
+      aria-labelledby={titleId}
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
     >

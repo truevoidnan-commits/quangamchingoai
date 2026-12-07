@@ -212,7 +212,7 @@ export default function CultivationWorkspace() {
         </button>
 
         {/* Quick Tu Linh Tran - Chỉ dành cho hồ sơ Thử Nghiệm (Sandbox) */}
-        {getActiveProfile() === 'sandbox' && (
+        {getActiveProfile() === 'sandbox' && currentRealm !== 'linh_tang' && activeView !== 'linh_tang' && (
           <button
             onClick={() => gainReadingExp(1000)}
             style={{

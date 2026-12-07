@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
-import { getNovel, saveNovel } from '../lib/db';
+import { applyNovelSourceMetadata, getNovel, saveNovel } from '../lib/db';
 import { updateLibraryItem } from '../lib/storage';
+import { parseNovelSourceUrl } from '../lib/novelSourceUrl';
 import { resizeCoverImage, makeCoverThumb } from '../lib/chapterParser';
 import Footer from '../components/layout/Footer';
 import ImageCropperModal from '../components/ui/ImageCropperModal';
@@ -27,6 +28,9 @@ export default function EditNovelPage() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [initialSourceUrl, setInitialSourceUrl] = useState('');
+  const [sourceError, setSourceError] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
   const [coverPreview, setCoverPreview] = useState('');
   const [coverUrlInput, setCoverUrlInput] = useState('');
@@ -44,6 +48,8 @@ export default function EditNovelPage() {
       if (novel) {
         setTitle(novel.title || '');
         setDescription(novel.description || '');
+        setSourceUrl(novel.sourceUrl || '');
+        setInitialSourceUrl(novel.sourceUrl || '');
         setCoverUrl(novel.coverUrl || '');
         setCoverPreview(novel.coverUrl || '');
       }
@@ -82,8 +88,21 @@ export default function EditNovelPage() {
       alert('Không tìm thấy thông tin truyện để sửa.');
       return;
     }
+    const parsedSource = parseNovelSourceUrl(sourceUrl);
+    const sourceChanged = sourceUrl.trim() !== initialSourceUrl;
+    if (sourceChanged && parsedSource === undefined) {
+      setSourceError('Nhập link HTTP hoặc HTTPS hợp lệ, hoặc để trống để xóa.');
+      return;
+    }
     setSaving(true);
     try {
+      const existing = await getNovel(novelId);
+      if (sourceChanged && existing && title === existing.title &&
+          description === (existing.description || '') && coverUrl === (existing.coverUrl || '')) {
+        await applyNovelSourceMetadata(novelId, parsedSource);
+        navigate(`/novel/${novelId}`);
+        return;
+      }
       // 1. Tạo thumbnail ảnh bìa trước
       let coverThumb = '';
       if (coverUrl) {
@@ -94,21 +113,20 @@ export default function EditNovelPage() {
         }
       }
 
-      const existing = await getNovel(novelId);
       const updated = {
         ...(existing || {}),
         id: novelId,
         title: title.trim(),
-        description: description.trim(),
+        description: description === (existing?.description || '') ? existing?.description || '' : description.trim(),
         coverUrl,
         coverThumb,
       };
-      await saveNovel(updated);
+      await saveNovel(updated, sourceChanged ? { sourceUrl: parsedSource } : {});
       updateLibraryItem(novelId, {
         title: updated.title,
         coverThumb,
         coverUrl: /^https?:\/\//i.test(coverUrl) ? coverUrl : undefined,
-      });
+      }, { touch: updated.title !== existing?.title || updated.description !== existing?.description || coverUrl !== existing?.coverUrl });
       navigate(`/novel/${novelId}`);
     } catch (err) {
       alert('Lỗi khi lưu: ' + err.message);
@@ -148,6 +166,17 @@ export default function EditNovelPage() {
             placeholder="Tóm tắt nội dung truyện..."
             rows={4}
             maxLength={3000}
+          />
+        </Field>
+        <Field label="Link truyện gốc" optional id="edit-novel-source" error={sourceError}>
+          <TextInput
+            id="edit-novel-source"
+            type="url"
+            prefixIcon="link"
+            value={sourceUrl}
+            aria-invalid={Boolean(sourceError)}
+            onChange={(e) => { setSourceUrl(e.target.value); setSourceError(''); }}
+            placeholder="https://"
           />
         </Field>
       </Card>

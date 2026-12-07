@@ -35,9 +35,11 @@ import {
   getChapters,
   getNovelContentSnapshot,
   applySyncedNovelContent,
+  applyNovelSourceMetadata,
   saveNovel,
   deleteNovelDB,
 } from '../db.js';
+import { parseNovelSourceUrl } from '../novelSourceUrl.js';
 import {
   getLibrary,
   addToLibrary,
@@ -1017,6 +1019,8 @@ export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = nu
       updatedAt: cloudRow.updated_at,
     }, { skipDirty: true });
 
+    await syncNovelSourceMetadata(supabase, userId, cloudRow, { pullOnly: true });
+
     addToLibrary({
       id: cloudRow.id,
       title: cloudRow.title,
@@ -1502,14 +1506,55 @@ export async function pushNovelToCloud(supabase, userId, novelId, localItem, led
     updated_at: localItem.updatedAt || Date.now(),
     deleted_at: null,
   };
-  return syncNovelContent(supabase, userId, novelId, null, ledger, { newNovel });
+  const result = await syncNovelContent(supabase, userId, novelId, null, ledger, { newNovel });
+  if ((await getNovel(novelId))?.sourceUrlUpdatedAt) {
+    const { data, error } = await supabase.from('novels').select('*')
+      .eq('user_id', userId).eq('id', novelId).single();
+    if (error) throw error;
+    await syncNovelSourceMetadata(supabase, userId, data);
+  }
+  return result;
+}
+
+// Keep old deployments usable until the optional metadata columns are installed.
+export async function fetchNovelMetadataList(client, userId, fields) {
+  const fetch = columns => client.from('novels').select(columns).eq('user_id', userId);
+  const result = await fetch(`${fields}, source_url, source_url_updated_at`);
+  if (result.error?.code === '42703' && /source_url/i.test(result.error.message || '')) return fetch(fields);
+  return result;
+}
+
+async function syncNovelSourceMetadata(client, userId, row, { pullOnly = false } = {}) {
+  // Missing or unversioned metadata cannot represent an explicit clear.
+  if (!row || row.deleted_at || !Object.hasOwn(row, 'source_url') ||
+      !Number.isSafeInteger(row.source_url_updated_at) || row.source_url_updated_at < 0) return 'none';
+  const novel = await getNovel(row.id);
+  if (!novel) return 'none';
+  const localAt = novel.sourceUrlUpdatedAt || 0;
+  const cloudAt = row.source_url_updated_at;
+  if (localAt > cloudAt && !pullOnly) {
+    const { data, error } = await client.from('novels').update({
+      source_url: novel.sourceUrl,
+      source_url_updated_at: localAt,
+    }).eq('user_id', userId).eq('id', row.id).eq('source_url_updated_at', cloudAt)
+      .is('deleted_at', null).select('source_url_updated_at');
+    if (error) throw error;
+    return data?.length ? 'local' : 'none';
+  }
+  if (cloudAt > 0 && cloudAt >= localAt &&
+      (row.source_url === null || (typeof row.source_url === 'string' && parseNovelSourceUrl(row.source_url) === row.source_url))) {
+    const changed = await applyNovelSourceMetadata(row.id, row.source_url, cloudAt);
+    return changed ? 'cloud' : 'none';
+  }
+  return 'none';
 }
 
 /**
  * Đồng bộ metadata hai chiều cho truyện đã có ở cả hai bên
  * (KHÔNG tải lại toàn bộ chương; chỉ đồng bộ title, description, cover, is_hidden, chapter_count, updated_at)
  */
-export async function syncNovelMetadata(supabase, userId, novelId, localItem, cloudRow, ledger = null) {
+export async function syncNovelMetadata(supabase, userId, novelId, localItem, cloudRow, ledger = null, options) {
+  const sourceApplied = await syncNovelSourceMetadata(supabase, userId, cloudRow, options);
   const localMetaUpdatedAt = localItem?.updatedAt || 0;
   const cloudMetaUpdatedAt = cloudRow?.updated_at || 0;
   const currentLedger = ledger || getSyncLedger();
@@ -1569,8 +1614,8 @@ export async function syncNovelMetadata(supabase, userId, novelId, localItem, cl
     }
 
     currentLedger.novels[novelId].lastSyncedMetaAt = cloudRow.updated_at;
-    return { applied: 'cloud' };
-  } else if (localMetaUpdatedAt > cloudMetaUpdatedAt) {
+    return { applied: 'cloud', sourceApplied };
+  } else if (!options?.pullOnly && localMetaUpdatedAt > cloudMetaUpdatedAt) {
     // Local metadata thắng -> đẩy lên cloud
     const n = await getNovel(novelId);
     const { error: metaUpdateErr } = await supabase.from('novels').update({
@@ -1586,10 +1631,10 @@ export async function syncNovelMetadata(supabase, userId, novelId, localItem, cl
     }
 
     currentLedger.novels[novelId].lastSyncedMetaAt = localMetaUpdatedAt;
-    return { applied: 'local' };
+    return { applied: 'local', sourceApplied };
   }
 
-  return { applied: 'none' };
+  return { applied: 'none', sourceApplied };
 }
 
 export async function performSync(supabase, {
@@ -1729,6 +1774,7 @@ export async function performSync(supabase, {
 
     // 1.2 Đồng bộ metadata truyện nhẹ hai chiều cho truyện đã có ở cả hai bên
     onProgress({ stage: 'syncing_metadata', percent: 15, message: 'Đang đồng bộ thông tin truyện...' });
+    let sourceMetadataPushed = false;
     for (const novelId of allNovelIds) {
       if (cloudNovelsMap.get(novelId)?.deleted_at || tombstones[novelId]) {
         continue;
@@ -1736,6 +1782,7 @@ export async function performSync(supabase, {
       const localItem = localMap.get(novelId);
       const cloudRow = activeCloudMap.get(novelId);
       if (localItem && cloudRow) {
+        if (await syncNovelSourceMetadata(supabase, userId, cloudRow) === 'local') sourceMetadataPushed = true;
         const localMetaUpdatedAt = localItem.updatedAt || 0;
         const cloudMetaUpdatedAt = cloudRow.updated_at || 0;
 
@@ -2136,6 +2183,7 @@ export async function performSync(supabase, {
 
     // Phát tín hiệu Realtime nếu có dữ liệu vừa được đẩy lên cloud
     const pushedScopes = new Set();
+    if (sourceMetadataPushed) pushedScopes.add('library');
     if (pushedNovels > 0) {
       pushedScopes.add('content');
       pushedScopes.add('library');
