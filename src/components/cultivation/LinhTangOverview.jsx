@@ -130,14 +130,15 @@ function LinhTangDescent({ eligible, onDescend }) {
         <div><dt>Hiện tại</dt><dd>Linh Tàng Kỳ</dd></div>
         <div><dt>Sau Ngã Cảnh</dt><dd>{descentDestination}</dd></div>
       </dl>
-      <p>Dưỡng Đạo và Hồn Ti tạm dừng. Tiến độ và tài nguyên được bảo lưu khi trở lại Linh Tàng.</p>
+      <p>Thành quả Linh Tàng bị đặt lại. Giữ 13 Đạo Anh và tài nguyên còn sở hữu.</p>
       {!eligible && <p>Cần đủ 13 Đạo Anh Ngũ Kiếp Đại Viên Mãn.</p>}
       <button type="button" disabled={!eligible} onClick={openConfirmation}>Ngã Cảnh</button>
       {createPortal(
         <dialog ref={dialogRef} className={styles.descentDialog} aria-labelledby="linh-tang-descent-title">
           <h2 id="linh-tang-descent-title">Xác nhận Ngã Cảnh</h2>
-          <p>Trở về {descentDestination}. Cả 13 Đạo Anh, tài nguyên và tiến độ Linh Tàng được giữ nguyên.</p>
-          <p>Dưỡng Đạo và Hồn Ti tiếp tục sau khi đột phá trở lại.</p>
+          <p>Trở về {descentDestination}. Toàn bộ Tàng Môn, Dưỡng Đạo, Hồn Ti và Thần Linh Thái hiện tại sẽ mất.</p>
+          <p>Giữ 13 Đạo Anh và tài nguyên còn sở hữu. Thiên Mệnh và Thiên Đạo Phôi đã tiêu hao sẽ không được hoàn trả.</p>
+          <p>Cần tích lũy lại 100.000 EXP từ đầu để đột phá Linh Tàng.</p>
           {error && <p role="alert">{error}</p>}
           <div>
             <form method="dialog"><button autoFocus>Hủy</button></form>

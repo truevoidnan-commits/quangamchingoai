@@ -1159,12 +1159,12 @@
 
 @media (max-width: 767px) {
   :global(body.has-sandbox-banner .cultivation-workspace):has(.container),
-  :global(body.has-sandbox-banner .cultivation-workspace[data-linh-tang-suspended='true']) {
+  :global(body.has-sandbox-banner .cultivation-workspace[data-nguyen-anh-stage='true']) {
     --vault-banner-height: 43px;
     top: var(--vault-banner-height);
     height: calc(100dvh - var(--vault-banner-height));
   }
-  :global(body.has-sandbox-banner .cultivation-workspace[data-linh-tang-suspended='true'] > .mobile-show) {
+  :global(body.has-sandbox-banner .cultivation-workspace[data-nguyen-anh-stage='true'] > .mobile-show) {
     height: calc(100dvh - 46px - var(--vault-banner-height)) !important;
   }
   :global(.cultivation-workspace):has(.container) > :global(.cultivation-mobile-tabs) {

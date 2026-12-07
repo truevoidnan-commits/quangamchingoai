@@ -60,6 +60,7 @@ export const MAX_ABSORBED_LAMPS = 5;
 // ========================================================
 // HẰNG SỐ LINH TÀNG KỲ (BÍ TÀNG & THẦN TÀNG)
 // ========================================================
+export const EXP_FOR_LINH_TANG_BREAKTHROUGH = 100000;
 const MIN_LINH_TANG_READING_EXP = 300;
 const MAX_LINH_TANG_READING_EXP = 400;
 const LINH_TANG_PHOI_DROP_RATE = 0.001;
@@ -481,6 +482,7 @@ export const SUPPRESSING_ARTIFACTS = [
   daoAnhs: [],
 
   // Linh Tàng Kỳ (5 Tòa Tàng Môn)
+  linhTangBreakthroughExp: 0,
   linhTangs: [],                 // Danh sách 5 Tòa Bí Tàng / Thần Tàng
   assignedHuyenLo: {},          // Ghép cặp Mệnh Đăng (Hỏa Lò) 1-1 với Tòa { [tangIndex]: lampId }
   inventoryThienDaoPhoi: 0,     // Số lượng Thiên Đạo Phôi trong túi trữ vật (kỳ ngộ khi đọc truyện)
@@ -990,12 +992,32 @@ export function normalizeCultivationDisplayNames(state) {
   return state;
 }
 
+function resetLinhTangProgress(state) {
+  state.linhTangs = [];
+  state.assignedHuyenLo = {};
+  state.targetLinhTangIndex = 1;
+  state.linhTangBreakthroughExp = 0;
+}
+
+function discardSuspendedLinhTang(state) {
+  if (!state.linhTangSuspended) return;
+  if (state.realm !== 'linh_tang') resetLinhTangProgress(state);
+  delete state.linhTangSuspended;
+}
+
+export function getLinhTangBreakthroughExp(state) {
+  const exp = state?.linhTangBreakthroughExp;
+  return Number.isSafeInteger(exp) ? Math.max(0, Math.min(EXP_FOR_LINH_TANG_BREAKTHROUGH, exp)) : 0;
+}
+
 export function getCultivationState(profile = getActiveProfile()) {
   try {
     const raw = localStorage.getItem(getCultivationKey('state', profile));
     if (!raw) return { ...DEFAULT_STATE, _rev: 0, _updatedAt: 0 };
     const parsed = JSON.parse(raw);
     const state = { ...DEFAULT_STATE, ...parsed };
+    discardSuspendedLinhTang(state);
+    state.linhTangBreakthroughExp = getLinhTangBreakthroughExp(state);
     if (typeof state._rev !== 'number' || isNaN(state._rev)) state._rev = 0;
     if (typeof state._seq !== 'number' || isNaN(state._seq)) state._seq = state._rev;
     if (typeof state._updatedAt !== 'number' || isNaN(state._updatedAt)) state._updatedAt = 0;
@@ -1251,6 +1273,7 @@ export function getCultivationState(profile = getActiveProfile()) {
  */
 export function saveCultivationState(state) {
   try {
+    discardSuspendedLinhTang(state);
     const currentSeq = typeof state._seq === 'number' && !isNaN(state._seq)
       ? state._seq
       : (typeof state._rev === 'number' && !isNaN(state._rev) ? state._rev : 0);
@@ -1697,8 +1720,19 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
     const activeDaoAnhs = daoAnhs.filter(da => (da.currentKiep || 0) < 5);
 
     if (isAll5Kiep) {
-      // Khi toàn bộ Đạo Anh đã đạt 5 kiếp đại viên mãn: Không tích linh lực nữa, toàn bộ đẩy vào uẩn tích!
-      state.storedExp = (state.storedExp || 0) + gainedExp;
+      // Thiên Kiếp được thực hiện riêng. Một lượt đọc chỉ vào thanh mới nếu đã
+      // đạt Đại Viên Mãn từ đầu lượt. Phần vượt trần vẫn đi vào Uẩn Tích.
+      const validReading = typeof novelId === 'string' && novelId && novelId !== 'debug_novel'
+        && chapterId != null && String(chapterId).length > 0;
+      const current = getLinhTangBreakthroughExp(state);
+      const breakthroughExp = validReading && isLinhTangBreakthroughTraining(state)
+        ? Math.min(gainedExp, EXP_FOR_LINH_TANG_BREAKTHROUGH - current)
+        : 0;
+      if (breakthroughExp > 0) {
+        state.linhTangBreakthroughExp = current + breakthroughExp;
+        state.totalExp = (state.totalExp || 0) + breakthroughExp;
+      }
+      state.storedExp = (state.storedExp || 0) + gainedExp - breakthroughExp;
       state.promptAllDaoAnhFull = false;
       state.prompt80DaoAnh = null;
     } else if (activeDaoAnhs.length > 0) {
@@ -4045,54 +4079,6 @@ export function attemptTribulationAll() {
   };
 }
 
-/**
- * NẠP ĐẦY TẤT CẢ LINH LỰC (100%) CHO TOÀN BỘ ĐẠO ANH
- */
-export function fillAllDaoAnhExp() {
-  const state = getCultivationState();
-  if (!state.daoAnhs || state.daoAnhs.length === 0) {
-    throw new Error('Chưa có Đạo Anh nào để nạp Linh Lực.');
-  }
-
-  const isAll5Kiep = state.daoAnhs.every(da => (da.currentKiep || 0) >= 5);
-  if (isAll5Kiep) {
-    const expBonus = 10000;
-    state.storedExp = (state.storedExp || 0) + expBonus;
-    state.promptAllDaoAnhFull = false;
-    state.promptAllDaoAnhFullDismissed = true;
-    state.prompt80DaoAnh = null;
-
-    const msg = `[NGUYÊN ANH ĐẠI VIÊN MÃN] Toàn bộ Đạo Anh đã đạt Kiếp 5 Đại Viên Mãn. +${expBonus.toLocaleString()} Tu Vi đã chuyển dồn vào Uẩn Tích Bình Cảnh. Đạo hữu đã có thể Đột Phá Linh Tàng!`;
-    state.logs.unshift({ text: msg, time: Date.now() });
-
-    saveCultivationState(state);
-    return { state, filledCount: 0, message: msg };
-  }
-
-  let filledCount = 0;
-  state.daoAnhs.forEach(da => {
-    if (da.currentKiep < 5) {
-      da.maxExp = KIEP_EXP_REQUIREMENTS[da.currentKiep || 0] || 5000;
-      da.currentExp = da.maxExp;
-      da.currentThienMenh = da.maxExp;
-      filledCount++;
-    }
-  });
-
-  state.promptAllDaoAnhFull = true;
-  state.promptAllDaoAnhFullDismissed = false;
-  state.prompt80DaoAnh = null;
-
-  const msg = `[ĐẠI TRẬN BỒI DƯỠNG] Đã nạp đầy 100% Linh Lực cho ${filledCount} Đạo Anh! Sẵn sàng nghênh tiếp Lôi Kiếp!`;
-  state.logs.unshift({ text: msg, time: Date.now() });
-
-  saveCultivationState(state);
-  return { state, filledCount, message: msg };
-}
-
-// Alias tương thích ngược
-export const fillAllDaoAnhThienMenh = fillAllDaoAnhExp;
-
 // ========================================================
 // HỆ THỐNG CẢNH GIỚI LINH TÀNG KỲ (BÍ TÀNG & THẦN TÀNG)
 // ========================================================
@@ -4208,11 +4194,19 @@ export function getLinhTangNameFromDaoAnh(da, index) {
   return raw || fallbackNames[index] || `Đệ ${['Nhất', 'Nhị', 'Tam', 'Tứ', 'Ngũ'][index]}`;
 }
 
+function hasThirteenCompletedDaoAnhs(state) {
+  const daoAnhs = state?.daoAnhs || [];
+  return daoAnhs.length === 13
+    && daoAnhs.every(daoAnh => daoAnh?.id && daoAnh.currentKiep >= 5)
+    && new Set(daoAnhs.map(daoAnh => daoAnh.id)).size === 13;
+}
+
+export function isLinhTangBreakthroughTraining(state) {
+  return state?.realm === 'nguyen_anh' && hasThirteenCompletedDaoAnhs(state);
+}
+
 export function canDescendFromLinhTang(state) {
-  const daoAnhs = state.daoAnhs || [];
-  return state.realm === 'linh_tang' && daoAnhs.length === 13
-    && new Set(daoAnhs.map(daoAnh => daoAnh.id)).size === 13
-    && daoAnhs.every(daoAnh => daoAnh.id && daoAnh.currentKiep >= 5);
+  return state?.realm === 'linh_tang' && hasThirteenCompletedDaoAnhs(state);
 }
 
 export function descendFromLinhTang() {
@@ -4222,9 +4216,10 @@ export function descendFromLinhTang() {
   }
 
   state.realm = 'nguyen_anh';
-  state.linhTangSuspended = true;
+  resetLinhTangProgress(state);
+  state.linhTangRebirthId = nanoid(24);
   state.logs.unshift({
-    text: '[NGÃ CẢNH] Trở về Nguyên Anh Ngũ Kiếp Đại Viên Mãn. Tiến độ Linh Tàng được bảo lưu.',
+    text: '[NGÃ CẢNH] Trở về Nguyên Anh Ngũ Kiếp Đại Viên Mãn. Thành quả Linh Tàng đã được đặt lại.',
     time: Date.now(),
   });
   if (!saveCultivationState(state)) throw new Error('Không thể lưu Ngã Cảnh. Vui lòng thử lại.');
@@ -4237,48 +4232,21 @@ export function descendFromLinhTang() {
  */
 export function breakthroughToLinhTang(selectedDaoAnhIds) {
   const state = getCultivationState();
-  if (state.realm !== 'nguyen_anh' && state.realm !== 'gia_anh') {
-    throw new Error('Chưa đạt cảnh giới Nguyên Anh để đột phá Linh Tàng.');
+  if (!isLinhTangBreakthroughTraining(state)) {
+    throw new Error('Cần ở Nguyên Anh và có đủ 13 Đạo Anh Ngũ Kiếp Đại Viên Mãn.');
+  }
+  if (getLinhTangBreakthroughExp(state) < EXP_FOR_LINH_TANG_BREAKTHROUGH) {
+    throw new Error('Chưa tích lũy đủ 100.000 EXP để đột phá Linh Tàng.');
   }
 
-  const daoAnhs = state.daoAnhs || [];
-  if (daoAnhs.length === 0) {
-    throw new Error('Chưa ngưng tụ Đạo Anh.');
-  }
-
-  const allPassed5Kiep = daoAnhs.every(da => (da.currentKiep || 0) >= 5);
-  if (!allPassed5Kiep) {
-    throw new Error('Yêu cầu toàn bộ Đạo Anh phải đạt Kiếp 5 Đại Viên Mãn trước khi đột phá Linh Tàng!');
-  }
-
-  if (state.linhTangSuspended) {
-    if (state.realm !== 'nguyen_anh' || !canDescendFromLinhTang({ ...state, realm: 'linh_tang' })) {
-      throw new Error('Cần đủ 13 Đạo Anh Ngũ Kiếp Đại Viên Mãn để trở lại Linh Tàng.');
-    }
-    state.realm = 'linh_tang';
-    delete state.linhTangSuspended;
-    state.logs.unshift({ text: '[TÁI NHẬP LINH TÀNG] Khôi phục tiến độ đã bảo lưu.', time: Date.now() });
-    if (!saveCultivationState(state)) throw new Error('Không thể lưu đột phá. Vui lòng thử lại.');
-    return { state };
-  }
-
-  // 1. Xác định 5 Đạo Anh: Do người chơi tự chọn hoặc dùng 5 Đạo Anh nổi bật
-  let chosenDaoAnhs = [];
-  if (Array.isArray(selectedDaoAnhIds) && selectedDaoAnhIds.length === 5) {
-    chosenDaoAnhs = selectedDaoAnhIds.map((idOrObj, idx) => {
-      const id = typeof idOrObj === 'object' ? idOrObj.id : idOrObj;
-      const found = daoAnhs.find(da => da.id === id);
-      return found || daoAnhs[idx] || null;
-    });
-  } else {
-    chosenDaoAnhs = getProminentDaoAnhs(daoAnhs, 5);
-  }
-
-  // Nếu số lượng Đạo Anh được chọn ít hơn 5 (phòng hờ)
-  while (chosenDaoAnhs.length < 5) {
-    const remaining = daoAnhs.find(da => !chosenDaoAnhs.includes(da));
-    if (remaining) chosenDaoAnhs.push(remaining);
-    else chosenDaoAnhs.push(null);
+  const chosenDaoAnhs = Array.isArray(selectedDaoAnhIds)
+    ? selectedDaoAnhIds.map(selection => {
+        const id = selection && typeof selection === 'object' ? selection.id : selection;
+        return state.daoAnhs.find(daoAnh => daoAnh.id === id);
+      })
+    : [];
+  if (chosenDaoAnhs.length !== 5 || !Array.from(chosenDaoAnhs).every(Boolean) || new Set(chosenDaoAnhs).size !== 5) {
+    throw new Error('Cần chọn 5 Đạo Anh khác nhau trong hồ sơ để đúc Bí Tàng.');
   }
 
   const newLinhTangs = [];
@@ -4323,9 +4291,9 @@ export function breakthroughToLinhTang(selectedDaoAnhIds) {
   }
 
   state.realm = 'linh_tang';
+  resetLinhTangProgress(state);
   state.linhTangs = newLinhTangs;
   state.targetLinhTangIndex = hasEasterEggThienDao ? 2 : 1;
-  state.assignedHuyenLo = {};
 
   const daoAnhNamesList = chosenDaoAnhs.filter(Boolean).map(da => da.name || da.palaceName).join(', ');
   const msg = hasEasterEggThienDao
@@ -4334,7 +4302,7 @@ export function breakthroughToLinhTang(selectedDaoAnhIds) {
 
   state.logs.unshift({ text: msg, time: Date.now() });
 
-  saveCultivationState(state);
+  if (!saveCultivationState(state)) throw new Error('Không thể lưu đột phá. Vui lòng thử lại.');
   return {
     state,
     breakthrough: {
@@ -4704,7 +4672,7 @@ export function getRealmDisplayName(state) {
   }
 
   if (state.realm === 'gia_anh' || state.realm === 'nguyen_anh') {
-    if (state.linhTangSuspended && canDescendFromLinhTang({ ...state, realm: 'linh_tang' })) {
+    if (isLinhTangBreakthroughTraining(state)) {
       return 'Nguyên Anh Ngũ Kiếp Đại Viên Mãn';
     }
     const daoAnhs = state.daoAnhs || [];

@@ -15,7 +15,10 @@ import {
   getCombatPowerDisplay,
   getPalaceCost,
   getLampPalaceName,
-  isAllItemsCollected
+  isAllItemsCollected,
+  EXP_FOR_LINH_TANG_BREAKTHROUGH,
+  getLinhTangBreakthroughExp,
+  isLinhTangBreakthroughTraining
 } from '../../lib/cultivation';
 import { useNavigate } from 'react-router-dom';
 import { findDaoAnhDefinition } from '../../lib/daoAnhData';
@@ -43,7 +46,6 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
     manifestDaoAnh,
     injectThienMenh,
     attemptTribulationAll,
-    fillAllDaoAnhThienMenh,
     resetCultivation,
     activeRealmView,
     setActiveRealmView,
@@ -1530,6 +1532,12 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
         const isAll5Kiep = daoAnhs.length > 0 && daoAnhs.every(d => (d.currentKiep || 0) >= 5);
 
         if (isAll5Kiep) {
+          const isTraining = realm === 'nguyen_anh' && isLinhTangBreakthroughTraining(cultivation);
+          const breakthroughExp = getLinhTangBreakthroughExp(cultivation);
+          const missingExp = EXP_FOR_LINH_TANG_BREAKTHROUGH - breakthroughExp;
+          const isReady = isTraining && missingExp === 0;
+          const percent = Math.floor(breakthroughExp * 100 / EXP_FOR_LINH_TANG_BREAKTHROUGH);
+          const expFormatter = new Intl.NumberFormat('vi-VN');
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {/* Thẻ Trạng Thái Nguyên Anh Đại Viên Mãn */}
@@ -1575,7 +1583,9 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
                   lineHeight: 1.6,
                   marginBottom: 12
                 }}>
-                  Toàn bộ <strong style={{ color: '#fde047' }}>{daoAnhs.length} Đạo Anh</strong> đều đã vượt qua 5 lần Thiên Kiếp, đạt mức Đại Viên Mãn! Mọi Linh Lực nhận được lúc này đều chuyển dồn vào <strong style={{ color: '#f59e0b' }}>Uẩn Tích Bình Cảnh</strong>.
+                  Toàn bộ <strong style={{ color: '#fde047' }}>{daoAnhs.length} Đạo Anh</strong> đã vượt qua Ngũ Kiếp. {isTraining
+                    ? 'Đọc truyện để tích lũy EXP đột phá Linh Tàng. EXP vượt mốc chuyển vào Uẩn Tích Bình Cảnh.'
+                    : 'Cần đủ 13 Đạo Anh Ngũ Kiếp Đại Viên Mãn ở cảnh giới Nguyên Anh để bắt đầu tích lũy.'}
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 0' }}>
@@ -1586,17 +1596,26 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
                 </div>
               </div>
 
+              {isTraining && (
+                <section className={styles.breakthroughTraining} aria-labelledby="linh-tang-breakthrough-heading">
+                  <h3 id="linh-tang-breakthrough-heading">Tích lũy đột phá Linh Tàng</h3>
+                  <div className={styles.breakthroughNumbers}>
+                    <span>{expFormatter.format(breakthroughExp)} / {expFormatter.format(EXP_FOR_LINH_TANG_BREAKTHROUGH)} EXP</span>
+                    <strong>{percent}%</strong>
+                  </div>
+                  <progress aria-labelledby="linh-tang-breakthrough-heading" value={breakthroughExp} max={EXP_FOR_LINH_TANG_BREAKTHROUGH} />
+                  {!isReady && <p id="linh-tang-breakthrough-requirement">Còn thiếu {expFormatter.format(missingExp)} EXP đọc truyện để đột phá.</p>}
+                </section>
+              )}
+
               {/* Nút Hành Động Khi Đạt Đại Viên Mãn */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {/* 1. NÚT ĐỘT PHÁ LINH TÀNG NỔI BẬT HÀNG ĐẦU */}
                 <button
-                  onClick={() => {
-                    if (cultivation?.linhTangSuspended) {
-                      handleConfirmBreakthroughLinhTang();
-                    } else {
-                      setIsLinhTangModalOpen(true);
-                    }
-                  }}
+                  type="button"
+                  disabled={!isReady}
+                  aria-describedby={isTraining && !isReady ? 'linh-tang-breakthrough-requirement' : undefined}
+                  onClick={() => setIsLinhTangModalOpen(true)}
                   style={{
                     padding: '14px 18px',
                     borderRadius: 12,
@@ -1613,38 +1632,11 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
                     gap: 8,
                     letterSpacing: '0.5px'
                   }}
-                  title="Dung hợp toàn bộ 13 Đạo Anh đúc nên Tòa Bí Tàng Đệ Nhất!"
+                  title={isReady ? 'Chọn 5 Đạo Anh để đúc Bí Tàng' : 'Cần đủ điều kiện tích lũy đột phá Linh Tàng'}
+                  className={styles.breakthroughButton}
                 >
                   <Icon name="shield" size={18} />
                   <span>ĐỘT PHÁ LINH TÀNG</span>
-                </button>
-
-                {/* 2. Nạp Tu Vi Vào Uẩn Tích */}
-                <button
-                  onClick={() => {
-                    try {
-                      fillAllDaoAnhThienMenh();
-                    } catch (e) {
-                      alert(e.message || 'Không thể nạp Linh Lực');
-                    }
-                  }}
-                  style={{
-                    padding: '11px 14px',
-                    borderRadius: 8,
-                    background: 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
-                    border: '1px solid #7dd3fc',
-                    color: '#fff',
-                    fontSize: 12.5,
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    boxShadow: '0 0 12px rgba(56, 189, 248, 0.3)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6
-                  }}
-                >
-                  <span><Icon name="bolt" size={14} /> NẠP LINH LỰC VÀO UẨN TÍCH</span>
                 </button>
 
                 {/* 3. Đạo Anh Đồ Lục */}
@@ -1836,34 +1828,6 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
 
             {/* Action Buttons Group */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {/* 1. Nạp Đầy Linh Lực Toàn Bộ */}
-              <button
-                onClick={() => {
-                  try {
-                    fillAllDaoAnhThienMenh();
-                  } catch (e) {
-                    alert(e.message || 'Không thể nạp Linh Lực');
-                  }
-                }}
-                style={{
-                  padding: '11px 14px',
-                  borderRadius: 8,
-                  background: 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
-                  border: '1px solid #7dd3fc',
-                  color: '#fff',
-                  fontSize: 12.5,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: '0 0 12px rgba(56, 189, 248, 0.3)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6
-                }}
-              >
-                <span><Icon name="bolt" size={14} /> NẠP ĐẦY LINH LỰC</span>
-              </button>
-
               {/* 2. Vạn Kiếp Tề Thăng */}
               <button
                 onClick={() => {

@@ -43,7 +43,7 @@ import {
   attemptTribulationSingle,
   attemptTribulationAll,
   swapDaoAnhPositions,
-  fillAllDaoAnhThienMenh,
+  isLinhTangBreakthroughTraining,
   dropDaoAnhKiep,
   getRealmDisplayName,
   getLampPalaceName,
@@ -88,7 +88,7 @@ export function useCultivation() {
 
   useEffect(() => {
     const handleUpdate = (e) => {
-      if (e.detail) {
+      if (e.detail && !e.detail.linhTangSuspended) {
         setCultivation({ ...e.detail });
       } else {
         setCultivation(getCultivationState());
@@ -99,15 +99,16 @@ export function useCultivation() {
     return () => window.removeEventListener('cultivation_updated', handleUpdate);
   }, []);
 
-  const activeLinhTangCycle = useRef(null);
+  const activeReadingCycle = useRef(null);
   const gainReadingExp = useCallback((novelId, chapterId, wordCount) => {
     const profile = getActiveProfile();
-    if (getCultivationState(profile).realm === 'linh_tang') {
+    const state = getCultivationState(profile);
+    if (state.realm === 'linh_tang' || isLinhTangBreakthroughTraining(state)) {
       // The Reader's interval updater can run twice in the same turn under StrictMode.
-      const cycle = activeLinhTangCycle.current;
+      const cycle = activeReadingCycle.current;
       if (cycle?.profile === profile && cycle.novelId === novelId && cycle.chapterId === chapterId) return null;
-      activeLinhTangCycle.current = { profile, novelId, chapterId };
-      queueMicrotask(() => { activeLinhTangCycle.current = null; });
+      activeReadingCycle.current = { profile, novelId, chapterId };
+      queueMicrotask(() => { activeReadingCycle.current = null; });
     }
     const res = addReadingProgress(novelId, chapterId, wordCount);
     if (res.thienDaoEncounter) {
@@ -348,12 +349,6 @@ export function useCultivation() {
   const totalCombatPower = getTotalCombatPowerAnh(cultivation);
   const totalMenhHoa = getTotalMenhHoa(cultivation);
 
-  const handleFillAllDaoAnhThienMenh = useCallback(() => {
-    const res = fillAllDaoAnhThienMenh();
-    setCultivation({ ...res.state });
-    return res;
-  }, []);
-
   const handleSwapDaoAnhPositions = useCallback((id1, id2) => {
     const res = swapDaoAnhPositions(id1, id2);
     setCultivation({ ...res });
@@ -452,8 +447,6 @@ export function useCultivation() {
     attemptTribulationAll: handleTribulationAll,
     swapDaoAnhPositions: handleSwapDaoAnhPositions,
     dropDaoAnhKiep: handleDropDaoAnhKiep,
-    fillAllDaoAnhThienMenh: handleFillAllDaoAnhThienMenh,
-    fillAllDaoAnhExp: handleFillAllDaoAnhThienMenh,
     chooseSwitchDaoAnhAfter80: handleSwitchDaoAnhAfter80,
     chooseContinueDaoAnhTo100: handleContinueDaoAnhTo100,
     dismissPromptAllDaoAnhFull: handleDismissPromptAllDaoAnhFull,

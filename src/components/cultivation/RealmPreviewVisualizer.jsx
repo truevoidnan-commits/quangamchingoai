@@ -1624,7 +1624,6 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
     injectThienMenh,
     attemptTribulationSingle,
     attemptTribulationAll,
-    fillAllDaoAnhThienMenh,
     getDaoAnhTheme,
     galleryModalOpen: contextGalleryModalOpen,
     setGalleryModalOpen: contextSetGalleryModalOpen,
