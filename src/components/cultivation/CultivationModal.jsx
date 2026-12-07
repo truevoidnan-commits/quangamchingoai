@@ -45,7 +45,6 @@ export default function CultivationModal({ isOpen, onClose }) {
     injectThienMenh,
     attemptTribulationSingle,
     attemptTribulationAll,
-    fillAllDaoAnhThienMenh,
     resetCultivation,
     LIFE_LAMPS,
     SUPPRESSING_ARTIFACTS,
@@ -606,26 +605,6 @@ export default function CultivationModal({ isOpen, onClose }) {
                           )}
                         </div>
                       )}
-                      {/* Nút Nạp Đầy 100% Thiên Mệnh cho Toàn Bộ Đạo Anh khi ở Giả Anh / Nguyên Anh */}
-                      {isNguyenAnhStage && (cultivation.daoAnhs || []).length > 0 && (
-                        <button
-                          className="btn-gold"
-                          style={{
-                            width: '100%',
-                            marginTop: 14,
-                            padding: '11px 16px',
-                            fontSize: 12.5,
-                            fontWeight: 800,
-                            letterSpacing: '0.5px',
-                            boxShadow: '0 0 16px rgba(255, 204, 0, 0.4)',
-                            background: 'linear-gradient(135deg, #f59e0b, #d97706)',
-                            border: '1px solid #ffcc00',
-                          }}
-                          onClick={() => triggerAction(fillAllDaoAnhThienMenh)}
-                        >
-                          <Icon name="bolt" size={14} /> NẠP ĐẦY 100% THIÊN MỆNH
-                        </button>
-                      )}
                     </>
                   );
                 })()}
@@ -1068,15 +1047,8 @@ export default function CultivationModal({ isOpen, onClose }) {
                 </div>
               </div>
 
-              {/* Nạp Đầy 100% & Vạn Kiếp Tề Thăng buttons */}
+              {/* Thao tác Độ Kiếp */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 8 }}>
-                <button
-                  className="btn-gold"
-                  style={{ padding: '10px 14px', fontSize: 12, fontWeight: 800, background: 'linear-gradient(135deg, #0284c7, #38bdf8)' }}
-                  onClick={() => triggerAction(fillAllDaoAnhThienMenh)}
-                >
-                  <Icon name="bolt" size={14} /> NẠP ĐẦY 100% LINH LỰC
-                </button>
                 <button
                   className={`btn-gold ${styles.massTribulationBtn}`}
                   style={{ padding: '10px 14px', fontSize: 12, fontWeight: 700 }}

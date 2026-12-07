@@ -72,7 +72,7 @@ export default function CultivationWorkspace() {
   return (
     <div
       className={`cultivation-workspace ${isFocusMode ? 'focus-mode' : ''} mobile-tab-${mobileTab}`}
-      data-linh-tang-suspended={cultivation?.linhTangSuspended || undefined}
+      data-nguyen-anh-stage={currentRealm === 'nguyen_anh' || currentRealm === 'gia_anh' || undefined}
     >
       
       {/* Mobile Top Navigation Tabs */}

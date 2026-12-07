@@ -797,6 +797,17 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   };
 
   const pushLocalCultivation = async (overrideExpectedRev = null) => {
+    const cloudRebirthId = cloudCultivation?.state?.linhTangRebirthId;
+    if (overrideExpectedRev !== null && cloudRev > lastSyncedRev && cloudRebirthId
+      && cloudRebirthId !== localState.linhTangRebirthId) {
+      if (!ledger.cultivation) ledger.cultivation = {};
+      ledger.cultivation.conflictPending = true;
+      saveSyncLedger(ledger);
+      backupCultivationState(localState);
+      setCultivationConflictState({ local: localState, cloud: cloudCultivation, detectedAt: Date.now() });
+      return { conflict: true, skipped: true, reason: 'linh_tang_rebirth_requires_reconciliation' };
+    }
+
     const cloudReceipt = cloudCultivation?.state?.thienDaoPhoiLegacyConversion;
     if (cloudReceipt && cloudReceipt.id !== localState.thienDaoPhoiLegacyConversion?.id) {
       if (canAdoptLegacyPhoiConversion(getCultivationState('real'), cloudCultivation, ledger.cultivation)) {
@@ -901,7 +912,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
 
   if (mode === 'cloud_master') {
     if (cloudCultivation && cloudCultivation.state) {
-      if (localState.thienDaoPhoiLegacyConversion && cloudRev < lastSyncedRev) {
+      if ((localState.thienDaoPhoiLegacyConversion || localState.linhTangRebirthId) && cloudRev < lastSyncedRev) {
         return { skipped: true, reason: 'cloud_not_newer' };
       }
       applyCloudCultivation(cloudCultivation);
