@@ -11,8 +11,6 @@ import {
   SUPPRESSING_ARTIFACTS, 
   TRUC_CO_KHIEU_THRESHOLDS,
   NGUNG_KHI_THRESHOLDS,
-  getLampPalaceName,
-  getPalaceCost,
   calculateDaoAnhTribulationReward,
   getDaoAnhTierKey,
   KIEP_EXP_REQUIREMENTS,
@@ -24,6 +22,8 @@ import { THAN_PHAM_AI_ICONS, LAMP_THAN_PHAM_AI_ICONS, getLampImageUrl, getArtifa
 import { DAO_ANH_LIST, findDaoAnhDefinition, getDaoAnhBBox, getDaoAnhEvolutionImage, getDaoAnhSvgTransform } from '../../lib/daoAnhData';
 import DaoAnhAvatarRenderer from './DaoAnhAvatarRenderer';
 import LinhTangVisualizer from './LinhTangVisualizer';
+import { KimDanPalaceDetail } from './KimDanPalaces';
+import { getKimDanPalaces, kimDanNumber } from './kimDanPalaceView';
 import styles from './RealmPreviewVisualizer.module.css';
 
 import bgTrucCoGalaxy from '../../assets/images/truc_co_galaxy_bg.jpg';
@@ -1605,7 +1605,7 @@ function CucCanhYinYangBadge({ is121Unlocked }) {
   );
 }
 
-export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: propCultivation, swapMode: propSwapMode, onSwapModeChange }) {
+export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: propCultivation, swapMode: propSwapMode, onSwapModeChange, onOpenKimPalace, pauseKimPalaces }) {
   const { 
     cultivation: contextCultivation, 
     selectedNode, 
@@ -1673,7 +1673,10 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
   }, []);
 
   const [hoveredStar, setHoveredStar] = useState(null);
-  const [hoveredPalace, setHoveredPalace] = useState(null);
+  const [standaloneKimPalace, setStandaloneKimPalace] = useState(null);
+  useEffect(() => {
+    if (activeViewRealm !== 'kim_dan') setStandaloneKimPalace(null);
+  }, [activeViewRealm]);
   const [pulseClickEffect, setPulseClickEffect] = useState(false);
   const [isRotating, setIsRotating] = useState(true);
   const [lampModalOpen, setLampModalOpen] = useState(false);
@@ -1790,10 +1793,6 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
   const fifthTierInfo = fifthLampObj ? (LAMP_TIERS[fifthLampObj.tier] || LAMP_TIERS.ha_pham) : null;
 
   // Kim Đan Palace Variables
-  const maxThienCung = cultivation?.maxThienCung || 6;
-  const realizedThienCung = cultivation?.realizedThienCung || 0;
-  const lampPalaceCount = absorbedLamps.length;
-  const selfPalacesTotal = Math.max(1, maxThienCung - lampPalaceCount);
   const targetPalaceExp = 2000;
   const bottleneckExp = 1999;
 
@@ -3034,152 +3033,19 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
       )}
 
       {activeViewRealm === 'kim_dan' && (() => {
-        // Tọa độ tâm quang học chữ thập thực tế của ảnh Thần Nhãn
-        
-          // TỪ ĐIỂN THÔNG TIN 13 THIÊN CUNG CHI TIẾT
-          const PALACE_LORE_INFO = {
-            'Vận Mệnh Hư Vô Cung': {
-              rank: 'Chí Tôn Thần Phẩm (Mệnh Hỏa Cực Cảnh 121)',
-              type: 'Mệnh Hỏa Đăng Tiên',
-              power: '+1.500 Lực Chiến Kim Đan · Khai Mở Thiên Mệnh',
-              desc: 'Quy tụ quy tắc vận mệnh chi lực, ngự trị trên đỉnh cửu thiên, phá toái hư không, dẫn dắt thai nghén Thiên Mệnh Đạo Anh.'
-            },
-            'Đại Đạo Tiêu Dao Cung': {
-              rank: 'Tiên Phẩm Thượng Thừa (Bảo Vật Trấn Áp)',
-              type: 'Pháp Bảo Trấn Cung',
-              power: '+1.000 Lực Chiến · +15% Tốc Độ Hấp Thu Linh Khí',
-              desc: 'Đại đạo tiêu dao tự tại, ngự phong lăng tuyệt, tâm ma bất xâm, vạn kiếp bất diệt.'
-            },
-            'Tổ Long Thần Cung': {
-              rank: 'Thần Phẩm Đăng Tiên (Mệnh Đăng #5)',
-              type: 'Thần Thú Mệnh Đăng',
-              power: '+1.200 Lực Chiến · +20% Thể Phách Phòng Ngự',
-              desc: 'Chân long chi tức bao phủ thức hải, uy áp bát hoang cửu u, hộ trì đạo cơ Kim Đan bất hoại.'
-            },
-            'Hư Vô Tịch Diệt Cung': {
-              rank: 'Hỗn Độn Thần Phẩm (Mệnh Đăng #6)',
-              type: 'Hỗn Độn Mệnh Đăng',
-              power: '+1.100 Lực Chiến · Phá Diệt Vạn Pháp',
-              desc: 'Tịch diệt vạn vật, đoạn tuyệt nhân quả trần thế, ngưng đọng càn khôn vũ trụ trong một ý niệm.'
-            },
-            'Túc Mệnh Nhân Quả Cung': {
-              rank: 'Thần Phẩm Thượng Thừa (Bảo Vật Trấn Áp)',
-              type: 'Nhân Quả Trấn Cung',
-              power: '+1.000 Lực Chiến · Nhìn Thấu Thiên Cơ',
-              desc: 'Nắm giữ sợi dây nhân quả luân chuyển, nhìn thấu cát hung họa phúc và đại cơ duyên ba cõi.'
-            },
-            'Phạt Thiên Kiếm Cung': {
-              rank: 'Thần Phẩm Thượng Thừa (Ranh Giới Tây)',
-              type: 'Kiếm Đạo Trấn Cung',
-              power: '+1.200 Lực Chiến · +25% Sát Thương Kiếm Khí',
-              desc: 'Nghịch thiên phạt phạt, kiếm xuất tịnh thế, trảm phá hư vọng và lôi kiếp cửu trọng thiên.'
-            },
-            'Hồng Mông Bất Diệt Cung': {
-              rank: 'Hồng Mông Chí Bảo (Ranh Giới Đông)',
-              type: 'Hồng Mông Mệnh Đăng',
-              power: '+1.300 Lực Chiến · Bất Diệt Kim Thân',
-              desc: 'Bất sinh bất diệt, đồng thọ cùng thiên địa, thai nghén hồng mông tử khí hạo nhiên trường tồn.'
-            },
-            'Lục Đạo Luân Hồi Cung': {
-              rank: 'Thần Phẩm Thượng Thừa (Bảo Vật Trấn Áp)',
-              type: 'Luân Hồi Trấn Cung',
-              power: '+1.000 Lực Chiến · Chưởng Quản Sinh Tử',
-              desc: 'Diễn hóa lục đạo luân hồi chuyển thế, vạn linh sinh tử đều nằm trong lòng bàn tay.'
-            },
-            'Tạo Hóa Ngọc Điệp Cung': {
-              rank: 'Thần Phẩm Thượng Thừa (Bảo Vật Trấn Áp)',
-              type: 'Tạo Hóa Trấn Cung',
-              power: '+1.100 Lực Chiến · Diễn Hóa Tiên Đạo',
-              desc: 'Khai thiên tích địa chi đạo vận, ẩn chứa vạn quyển tiên kinh chí cao của Thiên Cơ Lâu.'
-            },
-            'Hỗn Độn Sơ Khai Cung': {
-              rank: 'Thần Phẩm Đăng Tiên (Mệnh Đăng #2)',
-              type: 'Hỗn Độn Mệnh Đăng',
-              power: '+1.000 Lực Chiến · Vạn Vật Khởi Nguyên',
-              desc: 'Vạn vật sơ khai, thiên địa vị phân, ngưng tụ nguyên lực hỗn độn tinh thuần nhất vũ trụ.'
-            },
-            'Khởi Nguyên Thời Không Cung': {
-              rank: 'Thần Phẩm Đăng Tiên (Mệnh Đăng #4)',
-              type: 'Thời Không Mệnh Đăng',
-              power: '+1.200 Lực Chiến · Ngự Trị Không Thời Gian',
-              desc: 'Nắm giữ quy tắc thời gian và không gian, dạo bước qua vạn cổ trường hà vô tận.'
-            },
-            'Sáng Thế Thần Quang Cung': {
-              rank: 'Tiên Phẩm Thượng Thừa (Mệnh Đăng #3)',
-              type: 'Quang Huy Mệnh Đăng',
-              power: '+1.000 Lực Chiến · Sinh Mệnh Vô Tận',
-              desc: 'Sáng thế quang huy tịnh hóa tà ma ô uế, ban phát sinh mệnh lực dồi dào cho toàn bộ thức hải.'
-            },
-            'Cửu Chuyển Luân Hồi Cung': {
-              rank: 'Cổ Tiên Thần Phẩm (Mệnh Đăng #1)',
-              type: 'Cổ Tiên Mệnh Đăng',
-              power: '+1.200 Lực Chiến · Cửu Chuyển Thành Đan',
-              desc: 'Cửu chuyển thành đan, cửu kiếp viên mãn, làm nền tảng vững chắc nhất nâng đỡ Đạo Anh.'
-            },
-          };
-
           const canvasWidth = isMobile ? 720 : 1280;
           const canvasHeight = isMobile ? 1120 : 870;
           const centerCanvasX = isMobile ? 360 : 646;
           const centerCanvasY = isMobile ? 550 : 444;
-          const totalPalaces = maxThienCung;
-
-          const palaceCoordinates = (() => {
-            const desktop13Positions = [
-              { id: 'van_menh_hu_vo',      x: 646, y: 115, isTop: true, scale: 1.15, nw: 228 },
-              { id: 'dai_dao_tieu_dao',    x: 245, y: 180, scale: 1.10, nw: 224 },
-              { id: 'to_long_than_cung',   x: 440, y: 300, scale: 1.10, nw: 218 },
-              { id: 'hu_vo_ban_nguyen',    x: 1045, y: 180, scale: 1.10, nw: 224 },
-              { id: 'tuc_menh_nhan_qua',   x: 852, y: 300, scale: 1.10, nw: 226 },
-              { id: 'phat_thien_kiem',     x: 215, y: 444, scale: 1.10, nw: 220 },
-              { id: 'hong_mong_bat_diet',  x: 1077, y: 444, scale: 1.10, nw: 236 },
-              { id: 'luan_hoi_ban',        x: 440, y: 575, scale: 1.10, nw: 228 },
-              { id: 'ngoc_diep',           x: 852, y: 575, scale: 1.10, nw: 224 },
-              { id: 'hon_don_so_khai',    x: 245, y: 705, scale: 1.10, nw: 220 },
-              { id: 'khoi_nguyen_thoi_khong', x: 1020, y: 695, scale: 1.10, nw: 224 },
-              { id: 'sang_the_quang',      x: 505, y: 765, scale: 1.10, nw: 228 },
-              { id: 'cuu_chuyen_luan_hoi', x: 760, y: 765, scale: 1.10, nw: 230 },
-            ];
-
-            const mobile13Positions = [
-              { id: 'van_menh_hu_vo',      x: 360, y: 125, isTop: true, scale: 1.15, nw: 175 }, // 12h Đỉnh Tối Cao
-              { id: 'dai_dao_tieu_dao',    x: 155, y: 235, scale: 1.10, nw: 160 },             // 10h30 Vành Ngoài
-              { id: 'to_long_than_cung',   x: 260, y: 375, scale: 1.10, nw: 155 },             // 11h Vành Trong
-              { id: 'hu_vo_ban_nguyen',    x: 565, y: 235, scale: 1.10, nw: 160 },             // 1h30 Vành Ngoài
-              { id: 'tuc_menh_nhan_qua',   x: 460, y: 375, scale: 1.10, nw: 155 },             // 1h Vành Trong
-              { id: 'phat_thien_kiem',     x: 115, y: 550, scale: 1.10, nw: 160 },             // 9h Tây Trục Ranh Giới
-              { id: 'hong_mong_bat_diet',  x: 605, y: 550, scale: 1.10, nw: 160 },             // 3h Đông Trục Ranh Giới
-              { id: 'luan_hoi_ban',        x: 260, y: 725, scale: 1.10, nw: 155 },             // 7h Vành Trong
-              { id: 'ngoc_diep',           x: 460, y: 725, scale: 1.10, nw: 155 },             // 5h Vành Trong
-              { id: 'hon_don_so_khai',    x: 155, y: 865, scale: 1.10, nw: 160 },             // 7h30 Vành Ngoài
-              { id: 'khoi_nguyen_thoi_khong', x: 565, y: 865, scale: 1.10, nw: 160 },         // 4h30 Vành Ngoài
-              { id: 'sang_the_quang',      x: 255, y: 995, scale: 1.10, nw: 160 },             // 6h30 Đáy Trái
-              { id: 'cuu_chuyen_luan_hoi', x: 465, y: 995, scale: 1.10, nw: 160 },             // 5h30 Đáy Phải
-            ];
-
-            const standardList = isMobile ? mobile13Positions : desktop13Positions;
-
-            if (totalPalaces >= 13) {
-              return standardList.map(p => ({
-                x: p.x,
-                y: p.y,
-                scale: p.scale,
-                nameWidth: p.nw,
-                isTop: !!p.isTop
-              }));
-            }
-
-            return standardList.slice(0, totalPalaces).map(p => ({
-              x: p.x,
-              y: p.y,
-              scale: p.scale,
-              nameWidth: p.nw,
-              isTop: !!p.isTop
-            }));
-          })();
+          const kimPalaces = getKimDanPalaces(cultivation);
+          const palaceCoordinates = isMobile
+            ? [[360, 134], [92, 230], [268, 374], [628, 230], [452, 374], [92, 550], [628, 550],
+              [268, 725], [452, 725], [92, 862], [628, 862], [269, 992], [451, 992]]
+            : [[646, 145], [136, 180], [410, 286], [1145, 180], [881, 286], [136, 437], [1145, 437],
+              [410, 549], [881, 549], [136, 683], [1145, 683], [410, 773], [881, 773]];
 
         return (
-          <div style={{ 
+          <div data-kim-dan-stage data-kim-paused={Boolean(pauseKimPalaces || standaloneKimPalace !== null)} style={{
             width: '100%', 
             height: '100%', 
             minHeight: '100%',
@@ -3200,7 +3066,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
               minHeight: '100%',
               flex: 1,
               backgroundColor: '#0a1020',
-              backgroundImage: `radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.08) 0%, rgba(4, 7, 16, 0.15) 60%, rgba(2, 4, 10, 0.45) 100%), url('${bgGodCosmicEye}')`,
+              backgroundImage: `radial-gradient(circle at 50% 50%, rgba(5, 12, 25, 0.49) 0%, rgba(4, 9, 20, 0.38) 60%, rgba(2, 4, 10, 0.55) 100%), url('${bgGodCosmicEye}')`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
               backgroundRepeat: 'no-repeat',
@@ -3223,6 +3089,10 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                 }}
               >
                 <defs>
+                  <radialGradient id="kimPalaceReflection">
+                    <stop stopColor="#779cb5" stopOpacity=".27" />
+                    <stop offset="1" stopColor="#142438" stopOpacity="0" />
+                  </radialGradient>
                   {/* Quầng sáng Kim Quang Vô Cực (Divine Supernova Burst) */}
                   <radialGradient 
                     id="divineSupernovaGrad" 
@@ -3232,7 +3102,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                     r="125"
                   >
                     <stop offset="0%" stopColor="#fffbeb" stopOpacity="1" />
-                    <stop offset="35%" stopColor="#fde047" stopOpacity="0.85" />
+                    <stop offset="35%" stopColor="#fde047" stopOpacity="0.68" />
                     <stop offset="65%" stopColor="#fbbf24" stopOpacity="0.4" />
                     <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
                   </radialGradient>
@@ -3335,7 +3205,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                       width={canvasWidth} 
                       height="20" 
                       fill="url(#horizonBeamGrad)" 
-                      opacity="0.85" 
+                      opacity="0.66"
                       filter="url(#coreSuperBloom)" 
                     />
                     <line 
@@ -3344,7 +3214,8 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                       x2={canvasWidth} 
                       y2={centerCanvasY} 
                       stroke="#ffffff" 
-                      strokeWidth="2.0" 
+                      strokeWidth="1.4"
+                      opacity="0.72"
                       filter="url(#godEyeGlow)" 
                     />
                     
@@ -3355,7 +3226,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                       width="12" 
                       height={canvasHeight} 
                       fill="url(#verticalPillarGrad)" 
-                      opacity="0.65" 
+                      opacity="0.52"
                       filter="url(#coreSuperBloom)" 
                     />
                     <line 
@@ -3365,7 +3236,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                       y2={canvasHeight} 
                       stroke="#ffffff" 
                       strokeWidth="1.2" 
-                      opacity="0.85" 
+                      opacity="0.66"
                     />
                   </g>
 
@@ -3544,1064 +3415,73 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                   </g>
                 </g>
 
-                {/* ─── D. QUẦN THỂ THIÊN CUNG 6 PHẨM CẤP — BẢN PHÓNG ĐẠI & THẺ TÊN TINH GỌN ─── */}
-                <g>
-                  <defs>
-                    {/* Gradient và bóng ngọc bích lam thủy tinh cao cấp */}
-                    <linearGradient id="azureGlassGrad" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="rgba(14, 65, 115, 0.96)" />
-                      <stop offset="50%" stopColor="rgba(8, 38, 74, 0.94)" />
-                      <stop offset="100%" stopColor="rgba(3, 20, 44, 0.98)" />
-                    </linearGradient>
 
-                    <linearGradient id="azureGlowBorder" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#38bdf8" />
-                      <stop offset="50%" stopColor="#7dd3fc" />
-                      <stop offset="100%" stopColor="#0284c7" />
-                    </linearGradient>
-
-                    <filter id="azureGlassShadow" x="-20%" y="-20%" width="140%" height="140%">
-                      <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#000000" floodOpacity="0.85" />
-                    </filter>
-
-                    {/* Filter làm mịn hào quang */}
-                    <filter id="palaceSoftBlur" x="-30%" y="-30%" width="160%" height="160%">
-                      <feGaussianBlur stdDeviation="1.5" />
-                    </filter>
-                    <filter id="glassGlow" x="-30%" y="-30%" width="160%" height="160%">
-                      <feGaussianBlur stdDeviation="1" />
-                    </filter>
-
-                    {/* Vệt quét kim quang bảng tên rộng */}
-                    <linearGradient id="shimmerGrad" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
-                      <stop offset="50%" stopColor="#ffffff" stopOpacity="0.9" />
-                      <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-                    </linearGradient>
-
-                    {/* 6 Gradients Mái Điện Chuẩn */}
-                    <linearGradient id="glowRoofThanPham" x1="0" y1="0" x2="0.3" y2="1">
-                      <stop offset="0%" stopColor="#fecaca" />
-                      <stop offset="18%" stopColor="#f87171" />
-                      <stop offset="55%" stopColor="#ef4444" />
-                      <stop offset="100%" stopColor="#7f1d1d" />
-                    </linearGradient>
-                    <linearGradient id="glowRoofTienPham" x1="0" y1="0" x2="0.3" y2="1">
-                      <stop offset="0%" stopColor="#fffbea" />
-                      <stop offset="18%" stopColor="#fde047" />
-                      <stop offset="55%" stopColor="#eab308" />
-                      <stop offset="100%" stopColor="#854d0e" />
-                    </linearGradient>
-                    <linearGradient id="glowRoofCucPham" x1="0" y1="0" x2="0.3" y2="1">
-                      <stop offset="0%" stopColor="#fdf4ff" />
-                      <stop offset="18%" stopColor="#f0abfc" />
-                      <stop offset="55%" stopColor="#c084fc" />
-                      <stop offset="100%" stopColor="#6b21a8" />
-                    </linearGradient>
-                    <linearGradient id="glowRoofThuongPham" x1="0" y1="0" x2="0.3" y2="1">
-                      <stop offset="0%" stopColor="#f0f9ff" />
-                      <stop offset="18%" stopColor="#7dd3fc" />
-                      <stop offset="55%" stopColor="#38bdf8" />
-                      <stop offset="100%" stopColor="#075985" />
-                    </linearGradient>
-                    <linearGradient id="glowRoofTrungPham" x1="0" y1="0" x2="0.3" y2="1">
-                      <stop offset="0%" stopColor="#f0fdf4" />
-                      <stop offset="18%" stopColor="#86efac" />
-                      <stop offset="55%" stopColor="#4ade80" />
-                      <stop offset="100%" stopColor="#14532d" />
-                    </linearGradient>
-                    <linearGradient id="glowRoofHaPham" x1="0" y1="0" x2="0.3" y2="1">
-                      <stop offset="0%" stopColor="#ffffff" />
-                      <stop offset="18%" stopColor="#f1f5f9" />
-                      <stop offset="55%" stopColor="#94a3b8" />
-                      <stop offset="100%" stopColor="#334155" />
-                    </linearGradient>
-                  </defs>
-
-                  {/* Keyframes CSS Tối Ưu Hardware Acceleration */}
-                  <style>{`
-                    @keyframes floatY {
-                      0%, 100% { transform: translate3d(0, 0px, 0); }
-                      50% { transform: translate3d(0, -4px, 0); }
-                    }
-                    @keyframes auraPulse {
-                      0%, 100% { opacity: 0.35; }
-                      50% { opacity: 0.65; }
-                    }
-                    @keyframes orbBreathe {
-                      0%, 100% { transform: scale(1); }
-                      50% { transform: scale(1.03); }
-                    }
-                    .palace-shrine-floating { 
-                      animation: floatY 4.5s ease-in-out infinite; 
-                      transform-origin: 0 0;
-                      will-change: transform;
-                    }
-                    .aura-pulse-anim { animation: auraPulse 2.4s ease-in-out infinite; }
-                    .orb-breathe-anim {
-                      animation: orbBreathe 3.6s ease-in-out infinite;
-                      transform-origin: 0 0;
-                      will-change: transform;
-                    }
-                    .orb-orbit-anim {
-                      animation: orbSpin 8s linear infinite;
-                      transform-origin: 0 0;
-                      will-change: transform;
-                    }
-                  `}</style>
-
-                  {palaceCoordinates.map((pos, i) => {
-                    const floorNum = maxThienCung - i;
-                    const isLampPalace = i < lampPalaceCount;
-                    const selfLocalIdx = isLampPalace ? null : (maxThienCung - 1) - i;
-                    const isRealized = isLampPalace || (selfLocalIdx !== null && selfLocalIdx < realizedThienCung);
-                    const anchor = !isLampPalace ? cultivation?.palaceAnchors?.[selfLocalIdx] : null;
-                    const currentExp = cultivation?.currentThienCungExp || 0;
-                    const isCurrentActiveSelf = !isLampPalace && !isRealized && selfLocalIdx === realizedThienCung;
-                    const currentPalaceCost = getPalaceCost((selfLocalIdx !== null ? selfLocalIdx : 0) + 1);
-                    const palaceBottleneck = currentPalaceCost - 1;
-                    const isBottleneck = isCurrentActiveSelf && currentExp >= palaceBottleneck;
-                    const expPercent = isCurrentActiveSelf
-                      ? Math.min(99.99, Math.round((currentExp / currentPalaceCost) * 100 * 100) / 100)
-                      : 0;
-
-                    const lampId = isLampPalace ? absorbedLamps[i] : null;
-                    const lobj = lampId ? LIFE_LAMPS.find(l => l.id === lampId) : null;
-                    const artifactObj = anchor
-                      ? (SUPPRESSING_ARTIFACTS || []).find(a => a.id === anchor.id) || anchor
-                      : null;
-
-                    // Tên Cung Điện (Ép chuẩn mực danh xưng Thần Cung)
-                    const palaceName = (() => {
-                      if (isLampPalace) return lobj ? getLampPalaceName(lobj) : `Chân Cung #${i + 1}`;
-                      if (anchor) {
-                        const aId = anchor.id || artifactObj?.id;
-                        const aName = anchor.name || artifactObj?.name || '';
-                        const pName = anchor.palaceName || '';
-                        if (aId === 'luan_hoi_ban' || aName.includes('Luân Hồi') || pName.includes('Luân Hồi')) {
-                          return 'Lục Đạo Luân Hồi Cung';
-                        }
-                        if (aId && typeof getPalaceNameForArtifact === 'function') {
-                          const computed = getPalaceNameForArtifact(artifactObj || anchor);
-                          if (computed) return computed;
-                        }
-                        return anchor.palaceName || `${artifactObj?.shortName || artifactObj?.name || 'Bảo Vật'} Cung`;
-                      }
-                      return `Thiên Cung Tự Thân #${selfLocalIdx !== null ? selfLocalIdx + 1 : ''}`;
-                    })();
-
-                    // Phẩm cấp
-                    const rawTier = isLampPalace 
-                      ? (lobj?.tier || 'than_pham') 
-                      : (artifactObj?.tier || (isRealized ? 'thuong_pham' : 'ha_pham'));
-
-                    const normalizeTier = (t) => {
-                      if (t === 'than_pham') return 'than_pham';
-                      if (t === 'tien_pham') return 'tien_pham';
-                      if (t === 'cuc_pham' || t === 'thien_pham') return 'cuc_pham';
-                      if (t === 'thuong_pham' || t === 'dia_pham') return 'thuong_pham';
-                      if (t === 'trung_pham' || t === 'huyen_pham') return 'trung_pham';
-                      return 'ha_pham';
-                    };
-
-                    const tierKey = normalizeTier(rawTier);
-
-                    const getTierConfig = (tier) => {
-                      switch (tier) {
-                        case 'than_pham':
-                          return {
-                            type: 6,
-                            primary: '#ef4444',
-                            border: '#fbbf24',
-                            starGlow: '#fde047',
-                            roofFill: 'url(#glowRoofThanPham)',
-                            chamberBg: 'rgba(18,4,6,0.96)',
-                            nameColor: '#fde047',
-                            pillBorder: '#fbbf24',
-                            tag: 'THẦN PHẨM',
-                          };
-                        case 'tien_pham':
-                          return {
-                            type: 5,
-                            primary: '#eab308',
-                            border: '#fde68a',
-                            starGlow: '#fef9c3',
-                            roofFill: 'url(#glowRoofTienPham)',
-                            chamberBg: 'rgba(20,14,4,0.96)',
-                            nameColor: '#fef08a',
-                            pillBorder: '#eab308',
-                            tag: 'TIÊN PHẨM',
-                          };
-                        case 'cuc_pham':
-                          return {
-                            type: 4,
-                            primary: '#c084fc',
-                            border: '#e9d5ff',
-                            starGlow: '#f5d0fe',
-                            roofFill: 'url(#glowRoofCucPham)',
-                            chamberBg: 'rgba(16,6,24,0.96)',
-                            nameColor: '#f5d0fe',
-                            pillBorder: '#c084fc',
-                            tag: 'CỰC PHẨM',
-                          };
-                        case 'thuong_pham':
-                          return {
-                            type: 3,
-                            primary: '#38bdf8',
-                            border: '#bae6fd',
-                            starGlow: '#bae6fd',
-                            roofFill: 'url(#glowRoofThuongPham)',
-                            chamberBg: 'rgba(4,14,24,0.96)',
-                            nameColor: '#bae6fd',
-                            pillBorder: '#38bdf8',
-                            tag: 'THƯỢNG PHẨM',
-                          };
-                        case 'trung_pham':
-                          return {
-                            type: 2,
-                            primary: '#4ade80',
-                            border: '#bbf7d0',
-                            starGlow: '#bbf7d0',
-                            roofFill: 'url(#glowRoofTrungPham)',
-                            chamberBg: 'rgba(4,20,10,0.96)',
-                            nameColor: '#bbf7d0',
-                            pillBorder: '#4ade80',
-                            tag: 'TRUNG PHẨM',
-                          };
-                        default:
-                          return {
-                            type: 1,
-                            primary: '#94a3b8',
-                            border: '#e2e8f0',
-                            starGlow: '#f1f5f9',
-                            roofFill: 'url(#glowRoofHaPham)',
-                            chamberBg: 'rgba(12,18,30,0.96)',
-                            nameColor: '#e2e8f0',
-                            pillBorder: '#94a3b8',
-                            tag: 'HẠ PHẨM',
-                          };
-                      }
-                    };
-
-                    const baseCfg = getTierConfig(tierKey);
-                    const stateOverride = isBottleneck 
-                      ? { primary: '#fb923c', border: '#fed7aa', starGlow: '#fdba74', roofFill: '#7c2d12', chamberBg: '#180c04', pillBorder: '#fb923c', nameColor: '#fed7aa', tag: 'NÚT THẮT', pulse: true }
-                      : (isCurrentActiveSelf 
-                          ? { primary: '#38bdf8', border: '#bae6fd', starGlow: '#7dd3fc', roofFill: '#075985', chamberBg: '#041422', pillBorder: '#38bdf8', nameColor: '#bae6fd', tag: 'ĐANG MỞ', pulse: true }
-                          : (!isRealized ? { primary: '#475569', border: '#334155', starGlow: '#475569', roofFill: '#1e293b', chamberBg: '#080c14', pillBorder: '#475569', nameColor: '#64748b', tag: 'CUNG HƯ', pulse: false } : null));
-
-                    const cfg = stateOverride ? { ...baseCfg, ...stateOverride } : baseCfg;
-                    const pulse = cfg.pulse;
-
-                    const itemObj = isLampPalace ? lobj : artifactObj;
-                    const itemImage = (isLampPalace
-                      ? (lobj?.image || LAMP_THAN_PHAM_AI_ICONS[lobj?.id] || (lobj?.tier === 'than_pham' && lobj?.id ? getLampImageUrl(lobj.id, 'thumb') : null))
-                      : (artifactObj?.image || THAN_PHAM_AI_ICONS[artifactObj?.id] || (artifactObj?.tier === 'than_pham' && artifactObj?.id ? getArtifactImageUrl(artifactObj.id, 'thumb') : null))) || null;
-                    const itemIcon = itemObj?.iconKey || toIconKey(itemObj?.icon);
-
-                    const handleShrineClick = () => {
-                      if (selfLocalIdx !== null) {
-                        if (isBottleneck || (isCurrentActiveSelf && currentExp >= palaceBottleneck)) {
-                          setAnchorModalPalace(selfLocalIdx);
-                        } else if (isCurrentActiveSelf) {
-                          setAnchorModalPalace(selfLocalIdx);
-                        } else if (!isRealized && selfLocalIdx === realizedThienCung) {
-                          setAnchorModalPalace(selfLocalIdx);
-                        } else if (isRealized && anchor) {
-                          if (['kim_dan', 'gia_anh', 'nguyen_anh'].includes(cultivation?.realm)) {
-                            setSwapModalPalace(selfLocalIdx);
-                          }
-                        }
-                      }
-                    };
-
-                    const scale = pos.scale || 1.15;
-                    const topRoofY = cfg.type === 6 ? -39 : (cfg.type === 5 || cfg.type === 4 ? -29 : (cfg.type === 3 ? -27 : (cfg.type === 2 ? -17 : -13)));
-                    
-                    const r = 24;
-                    const orbCenterY = topRoofY - 28;
-                    const dim = isRealized ? 1 : 0.45;
-
-                    const sphereGradId = `orbSphere3D-${i}`;
-                    const clipId = `orbClip3D-${i}`;
-                    const highlight = isRealized ? 'rgba(255,255,255,0.6)' : 'rgba(255,255,255,0.12)';
-
-                    // Bảng tên chiều rộng tương ứng từng vành, tự động ôm vừa vặn
-                    const nw = Math.max(pos.nameWidth || 175, palaceName.length * 8.8 + 32);
-                    const halfNw = nw / 2;
-
-                    return (
-                      <g
-                        key={`palace-shrine-${i}`}
-                        transform={`translate(${pos.x}, ${pos.y})`}
-                        onClick={handleShrineClick}
-                        onMouseEnter={() => {
-                          setHoveredPalace({
-                            name: palaceName,
-                            pos: pos,
-                            isLamp: isLampPalace,
-                            isRealized: isRealized,
-                            isBottleneck: isBottleneck,
-                            isCurrentActiveSelf: isCurrentActiveSelf,
-                            expPercent: expPercent,
-                            currentExp: currentExp,
-                            targetExp: currentPalaceCost,
-                            type: isLampPalace 
-                              ? 'Chân Cung Mệnh Đăng' 
-                              : (isRealized ? 'Cung Tự Thân (100% Cung Thật)' : (isBottleneck ? 'Cung Tự Thân (99.99% Chờ Khảm Nạm)' : (isCurrentActiveSelf ? 'Cung Tự Thân (Đang Nạp EXP)' : 'Cung Tự Thân (Chưa Mở)'))),
-                            rank: cfg.tag || tierKey.toUpperCase(),
-                            item: itemObj?.name || (isLampPalace ? lobj?.name : artifactObj?.name) || 'Chưa Khảm Nạm',
-                            selfLocalIdx: selfLocalIdx,
-                            canSwap: !isLampPalace && isRealized && Boolean(anchor) && ['kim_dan', 'gia_anh', 'nguyen_anh'].includes(cultivation?.realm),
-                            desc: isLampPalace 
-                              ? (lobj?.desc || 'Mệnh Đăng Thần Phẩm thiên địa khai minh, trấn áp vĩnh cửu không cần khảm nạm.') 
-                              : (artifactObj?.poem || artifactObj?.desc || (isRealized ? 'Đã khảm nạm bảo vật trấn áp hoàn tất 100% Cung Thật.' : (isBottleneck ? 'Đã tích lũy đủ 99.99% linh lực! Nhấp vào để khảm nạm Bảo Vật.' : 'Cung tự thân thai nghén từ đan điền, cần nạp đủ linh lực.'))),
-                            power: isRealized ? 'Đã Khai Mở Trấn Áp' : (isBottleneck ? '99.99% Sẵn Sàng Khảm Nạm' : `${expPercent}% Linh Lực`)
-                          });
-                        }}
-                        onMouseLeave={() => setHoveredPalace(null)}
-                        onTouchStart={() => {
-                          setHoveredPalace(prev => prev?.name === palaceName ? null : {
-                            name: palaceName,
-                            pos: pos,
-                            isLamp: isLampPalace,
-                            isRealized: isRealized,
-                            isBottleneck: isBottleneck,
-                            isCurrentActiveSelf: isCurrentActiveSelf,
-                            expPercent: expPercent,
-                            currentExp: currentExp,
-                            targetExp: currentPalaceCost,
-                            type: isLampPalace 
-                              ? 'Chân Cung Mệnh Đăng' 
-                              : (isRealized ? 'Cung Tự Thân (100% Cung Thật)' : (isBottleneck ? 'Cung Tự Thân (99.99% Chờ Khảm Nạm)' : (isCurrentActiveSelf ? 'Cung Tự Thân (Đang Nạp EXP)' : 'Cung Tự Thân (Chưa Mở)'))),
-                            rank: cfg.tag || tierKey.toUpperCase(),
-                            item: itemObj?.name || (isLampPalace ? lobj?.name : artifactObj?.name) || 'Chưa Khảm Nạm',
-                            desc: isLampPalace 
-                              ? (lobj?.desc || 'Mệnh Đăng Thần Phẩm thiên địa khai minh, trấn áp vĩnh cửu không cần khảm nạm.') 
-                              : (artifactObj?.poem || artifactObj?.desc || (isRealized ? 'Đã khảm nạm bảo vật trấn áp hoàn tất 100% Cung Thật.' : (isBottleneck ? 'Đã tích lũy đủ 99.99% linh lực! Nhấp vào để khảm nạm Bảo Vật.' : 'Cung tự thân thai nghén từ đan điền, cần nạp đủ linh lực.'))),
-                            power: isRealized ? 'Đã Khai Mở Trấn Áp' : (isBottleneck ? '99.99% Sẵn Sàng Khảm Nạm' : `${expPercent}% Linh Lực`)
-                          });
-                        }}
-                        style={{ cursor: 'pointer', transition: 'all 0.3s ease' }}
-                      >
-                        {/* Thẻ con bọc hiệu ứng bay bổng độc lập */}
-                        <g className="palace-shrine-floating" style={{ animationDelay: `${(i * 0.35) % 3}s` }}>
-                          <defs>
-                            <radialGradient id={sphereGradId} cx="32%" cy="28%" r="72%">
-                              <stop offset="0%" stopColor="#ffffff" />
-                              <stop offset="22%" stopColor={cfg.starGlow} />
-                              <stop offset="55%" stopColor={cfg.primary} />
-                              <stop offset="85%" stopColor="#1a0b12" />
-                              <stop offset="100%" stopColor="#030206" />
-                            </radialGradient>
-                            
-                            <clipPath id={clipId}>
-                              <circle r={r} />
-                            </clipPath>
-                          </defs>
-
-                          {/* 0. Quầng Hào Quang Nền Dưới Chân Điện */}
-                          <ellipse
-                            cx="0"
-                            cy="12"
-                            rx={60 * scale}
-                            ry={20 * scale}
-                            fill={cfg.primary}
-                            opacity={isRealized ? 0.12 : 0.03}
-                          />
-                          <ellipse
-                            cx="0"
-                            cy="10"
-                            rx={44 * scale}
-                            ry={15 * scale}
-                            fill={cfg.primary}
-                            opacity={isRealized ? 0.32 : 0.08}
-                            className={pulse ? "aura-pulse-anim" : ""}
-                          />
-
-                          {/* 1. LÀN MÂY / SÓNG KHÍ UỐN LƯỢN */}
-                          <g transform={`scale(${scale})`}>
-                            <path
-                              d="M -56 16 Q -42 10 -28 16 T 0 16 T 28 16 T 56 16"
-                              fill="none"
-                              stroke={cfg.primary}
-                              strokeWidth="1.6"
-                              strokeOpacity={isRealized ? 0.9 : 0.3}
-                            />
-                            <path
-                              d="M -48 19 Q -32 13 -16 19 T 16 19 T 48 19"
-                              fill="none"
-                              stroke={cfg.border}
-                              strokeWidth="0.9"
-                              strokeOpacity={isRealized ? 0.65 : 0.2}
-                            />
-                          </g>
-
-                          {/* 2. CỘT TRỤ ĐỈNH & ĐẠI KIM ĐAN 3D */}
-                          <g transform={`scale(${scale})`}>
-                            <line
-                              x1="0"
-                              y1={topRoofY}
-                              x2="0"
-                              y2={orbCenterY + r - 2}
-                              stroke={cfg.border}
-                              strokeWidth="2"
-                            />
-                            <polygon
-                              points={`-4,${orbCenterY + r} 4,${orbCenterY + r} 0,${orbCenterY + r + 5}`}
-                              fill={cfg.border}
-                            />
-
-                            <g transform={`translate(0, ${orbCenterY})`}>
-                              <g className={isRealized ? "orb-breathe-anim" : ""}>
-                                {/* A. Hào quang tỏa tròn 2 lớp */}
-                                <circle r={r * 1.8} fill={cfg.primary} opacity={0.25 * dim} />
-                                <circle r={r * 1.3} fill={cfg.starGlow} opacity={0.35 * dim} />
-
-                                {/* B. Vành đai thiên thể năng lượng */}
-                                {isRealized && (
-                                  <g transform="rotate(-20)">
-                                    <ellipse
-                                      cx="0"
-                                      cy="0"
-                                      rx={r * 1.45}
-                                      ry={r * 0.46}
-                                      fill="none"
-                                      stroke={cfg.border}
-                                      strokeWidth="1.1"
-                                      strokeDasharray="4 2"
-                                      opacity="0.85"
-                                    />
-                                  </g>
-                                )}
-
-                                {/* C. Quỹ đạo hạt tinh linh bay quanh */}
-                                {isRealized && (
-                                  <g className="orb-orbit-anim">
-                                    <circle cx={r * 1.65} cy="0" r="1.6" fill={cfg.starGlow} />
-                                    <circle cx={-r * 1.65} cy="0" r="1.2" fill="#ffffff" opacity="0.95" />
-                                  </g>
-                                )}
-
-                                {/* D. Khối Cầu Nền 3D */}
-                                <circle
-                                  r={r}
-                                  fill={`url(#${sphereGradId})`}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.4"
-                                  opacity={Math.max(dim, 0.7)}
-                                />
-
-                                {/* E. BÊN TRONG KIM ĐAN: HIỂN THỊ ẢNH GEN AI HOẶC BIỂU TƯỢNG VẬT TRẤN ÁP */}
-                                {itemImage ? (
-                                  <g
-                                    clipPath={`url(#${clipId})`}
-                                    opacity={isRealized ? 0.96 : 0.6}
-                                  >
-                                    <image
-                                      href={itemImage}
-                                      x={-r}
-                                      y={-r}
-                                      width={r * 2}
-                                      height={r * 2}
-                                      preserveAspectRatio="xMidYMid slice"
-                                    />
-                                    <ellipse cx="0" cy={r * 0.72} rx={r * 0.9} ry={r * 0.45} fill="#000000" opacity="0.32" style={{ mixBlendMode: "multiply" }} />
-                                  </g>
-                                ) : (
-                                  <g clipPath={`url(#${clipId})`}>
-                                    <circle r={r} fill={cfg.chamberBg} opacity="0.85" />
-                                    <circle r={r * 0.72} fill="none" stroke={cfg.border} strokeWidth="0.8" strokeDasharray="3 2" opacity="0.6" />
-                                    <foreignObject x={-14} y={-14} width={28} height={28} style={{ overflow: 'visible' }}>
-                                      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', filter: 'drop-shadow(0 0 4px rgba(255,255,255,0.6))' }}>
-                                        <GlyphIcon value={itemIcon} size={18} />
-                                      </div>
-                                    </foreignObject>
-                                  </g>
-                                )}
-
-                                {/* F. VỆT BÓNG KÍNH THỦY TINH 3D CHÉO */}
-                                <g clipPath={`url(#${clipId})`}>
-                                  <ellipse
-                                    cx={-r * 0.35}
-                                    cy={-r * 0.42}
-                                    rx={r * 0.6}
-                                    ry={r * 0.26}
-                                    fill="#ffffff"
-                                    opacity={0.45 * dim + 0.08}
-                                    filter="url(#glassGlow)"
-                                    transform="rotate(-32)"
-                                  />
-                                  <ellipse
-                                    cx={r * 0.25}
-                                    cy={r * 0.65}
-                                    rx={r * 0.7}
-                                    ry={r * 0.16}
-                                    fill={cfg.starGlow}
-                                    opacity={0.25 * dim}
-                                    filter="url(#glassGlow)"
-                                    transform="rotate(-15)"
-                                  />
-                                </g>
-
-                                {/* G. VIỀN SÁNG GƯƠNG */}
-                                <circle r={r} fill="none" stroke={cfg.border} strokeWidth="1.2" opacity={0.7 + 0.3 * dim} />
-                                <circle r={r - 1.2} fill="none" stroke="#ffffff" strokeOpacity={0.3 + 0.4 * dim} strokeWidth="0.6" />
-
-                                {/* H. ĐIỂM ĐỐM PHẢN QUANG CỰC QUANG */}
-                                <ellipse
-                                  cx={-r * 0.38}
-                                  cy={-r * 0.44}
-                                  rx={r * 0.18}
-                                  ry={r * 0.1}
-                                  fill="#ffffff"
-                                  opacity={0.95}
-                                  transform="rotate(-30)"
-                                />
-                                <circle
-                                  cx={-r * 0.52}
-                                  cy={-r * 0.52}
-                                  r={r * 0.06}
-                                  fill="#ffffff"
-                                  opacity={0.9}
-                                />
-                              </g>
-                            </g>
-                          </g>
-
-                          {/* 3. KIẾN TRÚC SVG CỔ ĐIỆN VẼ CHUẨN XÁC 6 PHẨM CẤP (TIÊN GIA ĐẠI ĐIỆN) */}
-                          <g transform={`scale(${scale})`}>
-                            {/* TYPE 6: THÁI SƠ THẦN CUNG (THẦN PHẨM: 3 TẦNG PHI THIỀM + DỰC ĐIỆN + TU DI TỌA) */}
-                            {cfg.type === 6 && (
-                              <g>
-                                {/* ── TẦNG 3: ĐỈNH ĐIỆN (TOP TIER: Y = -39 -> -29) ── */}
-                                {/* Tháp bảo đỉnh liên hoa trên nóc */}
-                                <polygon points="-2.5,-39 2.5,-39 0,-42.5" fill={cfg.border} />
-                                <circle cx="0" cy="-43" r="1.5" fill={cfg.starGlow} />
-
-                                {/* Mái tầng 3: Đường lượn phi thiềm uyển chuyển */}
-                                <path
-                                  d="M 0 -39 C -6 -36.5 -14 -34.5 -18 -32.5 C -22 -31.5 -25 -31 -27 -35.5 C -24.5 -29.5 -15 -29 -8 -29.2 Q 0 -29.2 0 -29.2 Q 0 -29.2 8 -29.2 C 15 -29 24.5 -29.5 27 -35.5 C 25 -31 22 -31.5 18 -32.5 C 14 -34.5 6 -36.5 0 -39 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.2"
-                                />
-                                {/* Sống mái hoàng kim & vạch ngói lưu ly */}
-                                <path d="M 0 -39 C -7 -36.5 -15 -34.5 -25 -33" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <path d="M 0 -39 C 7 -36.5 15 -34.5 25 -33" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <line x1="-7" y1="-36.5" x2="-8" y2="-29.5" stroke="rgba(255,255,255,0.3)" strokeWidth="0.5" />
-                                <line x1="7" y1="-36.5" x2="8" y2="-29.5" stroke="rgba(255,255,255,0.3)" strokeWidth="0.5" />
-                                {/* Phong linh ngọc châu treo đầu đao */}
-                                <circle cx="-26.5" cy="-33" r="1.2" fill={cfg.starGlow} />
-                                <circle cx="26.5" cy="-33" r="1.2" fill={cfg.starGlow} />
-
-                                {/* Đấu củng đỡ mái tầng 3 */}
-                                <rect x="-8.5" y="-29.2" width="17" height="1.6" fill={cfg.border} />
-                                <rect x="-6" y="-28.2" width="2.5" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="3.5" y="-28.2" width="2.5" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Cổ các tầng 3 (Upper Chamber) */}
-                                <rect x="-8.5" y="-27.6" width="17" height="6.6" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.8" />
-                                {/* Cửa sổ cách song hoàng kim */}
-                                <rect x="-4" y="-26.2" width="8" height="4.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.6" rx="0.5" />
-                                <line x1="0" y1="-26.2" x2="0" y2="-21.7" stroke={cfg.border} strokeWidth="0.5" />
-                                <line x1="-4" y1="-23.9" x2="4" y2="-23.9" stroke={cfg.border} strokeWidth="0.5" />
-                                {/* Cột trụ chu hồng mạ vàng */}
-                                <rect x="-8" y="-27.6" width="1.8" height="6.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="6.2" y="-27.6" width="1.8" height="6.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* ── TẦNG 2: TRUNG ĐIỆN (MIDDLE TIER: Y = -21 -> -8) ── */}
-                                {/* Mái tầng 2: Phi thiềm tầng giữa xoè rộng hơn */}
-                                <path
-                                  d="M 0 -21 C -9 -18 -20 -15.5 -26 -13 C -31 -11 -34 -10 -36 -15.5 C -33 -8.5 -21 -8 -11 -8.2 Q 0 -8.2 0 -8.2 Q 0 -8.2 11 -8.2 C 21 -8 33 -8.5 36 -15.5 C 34 -10 31 -11 26 -13 C 20 -15.5 9 -18 0 -21 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.2"
-                                />
-                                <path d="M 0 -21 C -10 -18 -22 -15 -33 -12.5" fill="none" stroke={highlight} strokeWidth="0.9" />
-                                <path d="M 0 -21 C 10 -18 22 -15 33 -12.5" fill="none" stroke={highlight} strokeWidth="0.9" />
-                                <line x1="-12" y1="-18" x2="-13.5" y2="-8.5" stroke="rgba(255,255,255,0.3)" strokeWidth="0.5" />
-                                <line x1="12" y1="-18" x2="13.5" y2="-8.5" stroke="rgba(255,255,255,0.3)" strokeWidth="0.5" />
-                                <circle cx="-35" cy="-12.5" r="1.3" fill={cfg.starGlow} />
-                                <circle cx="35" cy="-12.5" r="1.3" fill={cfg.starGlow} />
-
-                                {/* Đấu củng tầng 2 */}
-                                <rect x="-14.5" y="-8.2" width="29" height="1.8" fill={cfg.border} />
-                                <rect x="-11" y="-7" width="2.8" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-1.4" y="-7" width="2.8" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="8.2" y="-7" width="2.8" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Cổ các tầng 2 (Middle Chamber) */}
-                                <rect x="-14.5" y="-6.4" width="29" height="7.2" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.8" />
-                                {/* Cách song 3 gian */}
-                                <rect x="-10" y="-5.2" width="5.5" height="5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.5" />
-                                <rect x="-3" y="-5.2" width="6" height="5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.5" />
-                                <rect x="4.5" y="-5.2" width="5.5" height="5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.5" />
-                                {/* 4 Cột trụ mạ vàng */}
-                                <rect x="-14" y="-6.4" width="2" height="7.2" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-4.5" y="-6.4" width="1.5" height="7.2" fill={cfg.border} />
-                                <rect x="3" y="-6.4" width="1.5" height="7.2" fill={cfg.border} />
-                                <rect x="12" y="-6.4" width="2" height="7.2" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* ── TẦNG 1: HẠ ĐIỆN ĐẠI CUNG (MAIN GRAND TIER: Y = 0.8 -> 14.5) ── */}
-                                {/* Mái hạ điện: Đại phi thiềm sải cánh cực đại */}
-                                <path
-                                  d="M 0 0.8 C -12 3.5 -26 6.5 -34 9 C -40 11 -44 11.5 -48 6 C -44 14.5 -28 14.5 -14 14.2 Q 0 14.2 0 14.2 Q 0 14.2 14 14.2 C 28 14.5 44 14.5 48 6 C 44 11.5 40 11.5 34 9 C 26 6.5 12 3.5 0 0.8 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.3"
-                                />
-                                <path d="M 0 0.8 C -14 4 -28 7 -44 10.5" fill="none" stroke={highlight} strokeWidth="1" />
-                                <path d="M 0 0.8 C 14 4 28 7 44 10.5" fill="none" stroke={highlight} strokeWidth="1" />
-                                <line x1="-16" y1="4" x2="-18" y2="14" stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" />
-                                <line x1="-28" y1="7" x2="-30" y2="14" stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" />
-                                <line x1="16" y1="4" x2="18" y2="14" stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" />
-                                <line x1="28" y1="7" x2="30" y2="14" stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" />
-                                <circle cx="-47" cy="8.5" r="1.4" fill={cfg.starGlow} />
-                                <circle cx="47" cy="8.5" r="1.4" fill={cfg.starGlow} />
-
-                                {/* Hàng đấu củng đại điện */}
-                                <rect x="-22" y="14" width="44" height="2" fill={cfg.border} />
-                                <rect x="-19" y="15.2" width="3" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-10" y="15.2" width="3" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-1.5" y="15.2" width="3" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="7" y="15.2" width="3" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="16" y="15.2" width="3" height="1.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Thân Chính Điện (Grand Hall Sanctum) */}
-                                <rect x="-22" y="16" width="44" height="7.5" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.9" rx="0.5" />
-                                {/* Cách song hai bên */}
-                                <rect x="-18" y="17" width="7" height="5.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                <line x1="-14.5" y1="17" x2="-14.5" y2="22.5" stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="11" y="17" width="7" height="5.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                <line x1="14.5" y1="17" x2="14.5" y2="22.5" stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Cổng Chính Điện (Chu Môn Hoàng Kim với ánh quang linh lực) */}
-                                <rect x="-5" y="16.5" width="10" height="7" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.7" rx="1" />
-                                <ellipse cx="0" cy="20" rx="3.5" ry="3" fill={cfg.starGlow} opacity="0.45" filter="url(#glassGlow)" />
-                                <line x1="0" y1="16.5" x2="0" y2="23.5" stroke={cfg.border} strokeWidth="0.6" />
-                                <circle cx="-2" cy="20" r="0.7" fill={cfg.border} />
-                                <circle cx="2" cy="20" r="0.7" fill={cfg.border} />
-
-                                {/* 4 Đại trụ chu hồng */}
-                                <rect x="-21" y="16" width="2.4" height="7.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-8" y="16" width="2" height="7.5" fill={cfg.border} />
-                                <rect x="6" y="16" width="2" height="7.5" fill={cfg.border} />
-                                <rect x="18.6" y="16" width="2.4" height="7.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Tả Hữu Dực Điện (Side Wing Pavilions) */}
-                                <g>
-                                  {/* Mái Dực Điện Trái */}
-                                  <path d="M -22 14.5 C -30 11.5 -38 10 -43 7 C -42 14 -32 14.5 -22 15 Z" fill={cfg.roofFill} stroke={cfg.border} strokeWidth="0.8" />
-                                  <rect x="-38" y="14.5" width="16" height="6.5" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                  <rect x="-35" y="15.5" width="10" height="4.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                  <circle cx="-42" cy="9.5" r="1.2" fill={cfg.starGlow} />
-
-                                  {/* Mái Dực Điện Phải */}
-                                  <path d="M 22 14.5 C 30 11.5 38 10 43 7 C 42 14 32 14.5 22 15 Z" fill={cfg.roofFill} stroke={cfg.border} strokeWidth="0.8" />
-                                  <rect x="22" y="14.5" width="16" height="6.5" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                  <rect x="25" y="15.5" width="10" height="4.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                  <circle cx="42" cy="9.5" r="1.2" fill={cfg.starGlow} />
-                                </g>
-
-                                {/* ── BẠCH NGỌC TU DI TỌA (CARVED LOTUS PLINTH: Y = 23.5 -> 27) ── */}
-                                {/* Tầng 1: Lan can ngọc thạch */}
-                                <rect x="-34" y="23.5" width="68" height="1.4" fill={cfg.border} />
-                                {[-30, -20, -10, 0, 10, 20, 30].map(vx => (
-                                  <g key={`vongtru-${vx}`}>
-                                    <rect x={vx - 0.7} y="22.3" width="1.4" height="2.2" fill={cfg.border} />
-                                    <circle cx={vx} cy="21.8" r="0.9" fill={cfg.starGlow} />
-                                  </g>
-                                ))}
-
-                                {/* Tầng 2: Đài sen phù điêu (Lotus Petal Dais) */}
-                                <rect x="-38" y="24.8" width="76" height="2.2" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.6" />
-                                <path
-                                  d="M -34 25.8 Q -30 24.8 -26 25.8 Q -22 24.8 -18 25.8 Q -14 24.8 -10 25.8 Q -6 24.8 -2 25.8 Q 2 24.8 6 25.8 Q 10 24.8 14 25.8 Q 18 24.8 22 25.8 Q 26 24.8 30 25.8 Q 34 24.8 38 25.8"
-                                  fill="none"
-                                  stroke={cfg.border}
-                                  strokeWidth="0.6"
-                                  opacity="0.85"
-                                />
-
-                                {/* Tầng 3: Chân đế đá hắc ngọc mạ viền */}
-                                <rect x="-42" y="27" width="84" height="2.4" fill="rgba(6, 10, 18, 0.98)" stroke={cfg.border} strokeWidth="1" rx="1" />
-
-                                {/* Cuộn mây tường vân tiên gia hai bên góc đế */}
-                                <path d="M -42 28.5 C -46 28.5 -48 26.5 -45 25 C -42 23.5 -38 25.5 -40 28.5 Z" fill={cfg.primary} opacity="0.85" stroke={cfg.border} strokeWidth="0.5" />
-                                <circle cx="-45.5" cy="25.5" r="1.1" fill={cfg.starGlow} />
-                                <path d="M 42 28.5 C 46 28.5 48 26.5 45 25 C 42 23.5 38 25.5 40 28.5 Z" fill={cfg.primary} opacity="0.85" stroke={cfg.border} strokeWidth="0.5" />
-                                <circle cx="45.5" cy="25.5" r="1.1" fill={cfg.starGlow} />
-                              </g>
-                            )}
-
-                            {/* TYPE 5 & 4: TIÊN CUNG THÁI ẤT / TỬ VÂN BẢO ĐIỆN (TIÊN PHẨM & CỰC PHẨM: 2 TẦNG PHI THIỀM) */}
-                            {(cfg.type === 5 || cfg.type === 4) && (
-                              <g>
-                                {/* Đỉnh tháp liên hoa */}
-                                <polygon points="-2.5,-29 2.5,-29 0,-32" fill={cfg.border} />
-                                <circle cx="0" cy="-32.5" r="1.4" fill={cfg.starGlow} />
-
-                                {/* ── TẦNG 2: THƯỢNG ĐIỆN (Y = -29 -> -16) ── */}
-                                <path
-                                  d="M 0 -29 C -7 -26 -16 -24 -22 -22 C -27 -20 -30 -19 -32 -24 C -29 -18 -18 -17.5 -10 -17.5 Q 0 -17.5 0 -17.5 Q 0 -17.5 10 -17.5 C 18 -17.5 29 -18 32 -24 C 30 -19 27 -20 22 -22 C 16 -24 7 -26 0 -29 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.2"
-                                />
-                                <path d="M 0 -29 C -8 -26 -18 -23.5 -29 -21" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <path d="M 0 -29 C 8 -26 18 -23.5 29 -21" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <line x1="-9" y1="-26" x2="-10.5" y2="-18" stroke="rgba(255,255,255,0.3)" strokeWidth="0.5" />
-                                <line x1="9" y1="-26" x2="10.5" y2="-18" stroke="rgba(255,255,255,0.3)" strokeWidth="0.5" />
-                                <circle cx="-31" cy="-21" r="1.2" fill={cfg.starGlow} />
-                                <circle cx="31" cy="-21" r="1.2" fill={cfg.starGlow} />
-
-                                {/* Đấu củng tầng thượng */}
-                                <rect x="-11" y="-17.5" width="22" height="1.6" fill={cfg.border} />
-                                <rect x="-8" y="-16.5" width="2.5" height="1.4" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="5.5" y="-16.5" width="2.5" height="1.4" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Thân tầng thượng */}
-                                <rect x="-11" y="-15.5" width="22" height="7.5" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.6" />
-                                <rect x="-6" y="-14.2" width="12" height="5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                <line x1="0" y1="-14.2" x2="0" y2="-9.2" stroke={cfg.border} strokeWidth="0.5" />
-                                <rect x="-10.5" y="-15.5" width="1.8" height="7.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="8.7" y="-15.5" width="1.8" height="7.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* ── TẦNG 1: HẠ ĐIỆN ĐẠI CUNG (Y = -8 -> 8) ── */}
-                                <path
-                                  d="M 0 -8 C -11 -5 -24 -2.5 -32 0 C -38 2 -42 2.5 -45 -3 C -42 5 -27 5.5 -13 5.2 Q 0 5.2 0 5.2 Q 0 5.2 13 5.2 C 27 5.5 42 5 45 -3 C 42 2.5 38 2 32 0 C 24 -2.5 11 -5 0 -8 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.3"
-                                />
-                                <path d="M 0 -8 C -13 -5 -26 -2 -41 1" fill="none" stroke={highlight} strokeWidth="1" />
-                                <path d="M 0 -8 C 13 -5 26 -2 41 1" fill="none" stroke={highlight} strokeWidth="1" />
-                                <line x1="-15" y1="-5" x2="-17" y2="5" stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" />
-                                <line x1="15" y1="-5" x2="17" y2="5" stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" />
-                                <circle cx="-44" cy="-0.5" r="1.3" fill={cfg.starGlow} />
-                                <circle cx="44" cy="-0.5" r="1.3" fill={cfg.starGlow} />
-
-                                {/* Đấu củng đại điện */}
-                                <rect x="-20" y="5.2" width="40" height="1.8" fill={cfg.border} />
-                                <rect x="-16" y="6.2" width="3" height="1.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-1.5" y="6.2" width="3" height="1.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="13" y="6.2" width="3" height="1.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Thân Chính Điện */}
-                                <rect x="-20" y="7" width="40" height="9" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.5" />
-                                <rect x="-16" y="8.2" width="6" height="6.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                <rect x="10" y="8.2" width="6" height="6.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-
-                                {/* Cổng chính điện son đỏ */}
-                                <rect x="-5" y="7.5" width="10" height="8.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.7" rx="0.8" />
-                                <ellipse cx="0" cy="11.8" rx="3" ry="2.5" fill={cfg.starGlow} opacity="0.4" filter="url(#glassGlow)" />
-                                <line x1="0" y1="7.5" x2="0" y2="16" stroke={cfg.border} strokeWidth="0.6" />
-
-                                {/* Cột trụ */}
-                                <rect x="-19" y="7" width="2.2" height="9" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="-7.5" y="7" width="1.8" height="9" fill={cfg.border} />
-                                <rect x="5.7" y="7" width="1.8" height="9" fill={cfg.border} />
-                                <rect x="16.8" y="7" width="2.2" height="9" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Dực điện hai bên */}
-                                <path d="M -20 6 C -28 3 -36 2 -40 -1 C -39 6 -30 6.5 -20 6.5 Z" fill={cfg.roofFill} stroke={cfg.border} strokeWidth="0.7" />
-                                <rect x="-36" y="6" width="16" height="8" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.6" rx="0.4" />
-                                <circle cx="-39" cy="1.5" r="1.1" fill={cfg.starGlow} />
-
-                                <path d="M 20 6 C 28 3 36 2 40 -1 C 39 6 30 6.5 20 6.5 Z" fill={cfg.roofFill} stroke={cfg.border} strokeWidth="0.7" />
-                                <rect x="20" y="6" width="16" height="8" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.6" rx="0.4" />
-                                <circle cx="39" cy="1.5" r="1.1" fill={cfg.starGlow} />
-
-                                {/* ── BẠCH NGỌC ĐÀI (PLINTH: Y = 16 -> 20) ── */}
-                                <rect x="-30" y="16" width="60" height="1.4" fill={cfg.border} />
-                                {[-24, -12, 0, 12, 24].map(vx => (
-                                  <circle key={`vongtru5-${vx}`} cx={vx} cy="15" r="0.8" fill={cfg.starGlow} />
-                                ))}
-                                <rect x="-34" y="17.4" width="68" height="2" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                <rect x="-38" y="19.4" width="76" height="2.2" fill="rgba(6, 10, 18, 0.98)" stroke={cfg.border} strokeWidth="1" rx="0.8" />
-                                <path d="M -38 20.8 C -41 20.8 -43 19 -40 18 C -38 17 -34 18.5 -36 20.8 Z" fill={cfg.primary} opacity="0.8" />
-                                <path d="M 38 20.8 C 41 20.8 43 19 40 18 C 38 17 34 18.5 36 20.8 Z" fill={cfg.primary} opacity="0.8" />
-                              </g>
-                            )}
-
-                            {/* TYPE 3: LAM VÂN THÁNH ĐIỆN (THƯỢNG PHẨM: 2 TẦNG THANH TÚ) */}
-                            {cfg.type === 3 && (
-                              <g>
-                                <polygon points="-2,-27 2,-27 0,-29.5" fill={cfg.border} />
-                                <circle cx="0" cy="-30" r="1.2" fill={cfg.starGlow} />
-
-                                {/* Mái thượng */}
-                                <path
-                                  d="M 0 -27 C -6 -24.5 -14 -22.5 -19 -20.5 C -24 -19 -27 -18 -29 -22.5 C -26 -17 -16 -16.5 -9 -16.5 Q 0 -16.5 0 -16.5 Q 0 -16.5 9 -16.5 C 16 -16.5 26 -17 29 -22.5 C 27 -18 24 -19 19 -20.5 C 14 -22.5 6 -24.5 0 -27 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.2"
-                                />
-                                <path d="M 0 -27 C -7 -24.5 -15 -22.5 -26 -19.5" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <path d="M 0 -27 C 7 -24.5 15 -22.5 26 -19.5" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <circle cx="-28" cy="-19.5" r="1.1" fill={cfg.starGlow} />
-                                <circle cx="28" cy="-19.5" r="1.1" fill={cfg.starGlow} />
-
-                                <rect x="-10" y="-16.5" width="20" height="1.4" fill={cfg.border} />
-                                <rect x="-10" y="-15.1" width="20" height="6.6" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                <rect x="-5" y="-14" width="10" height="4.5" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                <rect x="-9.5" y="-15.1" width="1.6" height="6.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="7.9" y="-15.1" width="1.6" height="6.6" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Mái hạ */}
-                                <path
-                                  d="M 0 -8.5 C -10 -6 -21 -3.5 -29 -1 C -35 1 -38 1.5 -41 -3.5 C -38 4 -24 4.5 -12 4.2 Q 0 4.2 0 4.2 Q 0 4.2 12 4.2 C 24 4.5 38 4 41 -3.5 C 38 1.5 35 1 29 -1 C 21 -3.5 10 -6 0 -8.5 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.3"
-                                />
-                                <path d="M 0 -8.5 C -12 -6 -24 -3 -37 0" fill="none" stroke={highlight} strokeWidth="0.9" />
-                                <path d="M 0 -8.5 C 12 -6 24 -3 37 0" fill="none" stroke={highlight} strokeWidth="0.9" />
-                                <circle cx="-40" cy="-1.5" r="1.2" fill={cfg.starGlow} />
-                                <circle cx="40" cy="-1.5" r="1.2" fill={cfg.starGlow} />
-
-                                <rect x="-18" y="4.2" width="36" height="1.6" fill={cfg.border} />
-                                <rect x="-18" y="5.8" width="36" height="8.5" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.5" />
-                                <rect x="-14" y="7" width="5.5" height="6" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-                                <rect x="8.5" y="7" width="5.5" height="6" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.4" />
-
-                                {/* Cửa chính */}
-                                <rect x="-4.5" y="6.5" width="9" height="7.8" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.6" rx="0.6" />
-                                <ellipse cx="0" cy="10.5" rx="2.5" ry="2" fill={cfg.starGlow} opacity="0.4" filter="url(#glassGlow)" />
-                                <line x1="0" y1="6.5" x2="0" y2="14.3" stroke={cfg.border} strokeWidth="0.5" />
-
-                                <rect x="-17.5" y="5.8" width="2" height="8.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="15.5" y="5.8" width="2" height="8.5" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                {/* Đài ngọc */}
-                                <rect x="-24" y="14.3" width="48" height="1.3" fill={cfg.border} />
-                                <rect x="-28" y="15.6" width="56" height="2" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                <rect x="-32" y="17.6" width="64" height="2.2" fill="rgba(6, 10, 18, 0.98)" stroke={cfg.border} strokeWidth="0.9" rx="0.7" />
-                              </g>
-                            )}
-
-                            {/* TYPE 2: BÍCH NGỌC TIÊN ĐÌNH (TRUNG PHẨM: 1 TẦNG MAI ĐAO HOÀNG TRÁNG) */}
-                            {cfg.type === 2 && (
-                              <g>
-                                <polygon points="-2,-17 2,-17 0,-19.5" fill={cfg.border} />
-                                <circle cx="0" cy="-20" r="1.1" fill={cfg.starGlow} />
-
-                                <path
-                                  d="M 0 -17 C -10 -13.5 -22 -10.5 -30 -7.5 C -36 -5 -39 -4.5 -42 -9.5 C -39 -2.5 -25 -2 -13 -2.2 Q 0 -2.2 0 -2.2 Q 0 -2.2 13 -2.2 C 25 -2 39 -2.5 42 -9.5 C 39 -4.5 36 -5 30 -7.5 C 22 -10.5 10 -13.5 0 -17 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.3"
-                                />
-                                <path d="M 0 -17 C -13 -13.5 -25 -10 -38 -6.5" fill="none" stroke={highlight} strokeWidth="0.9" />
-                                <path d="M 0 -17 C 13 -13.5 25 -10 38 -6.5" fill="none" stroke={highlight} strokeWidth="0.9" />
-                                <circle cx="-41" cy="-7.5" r="1.2" fill={cfg.starGlow} />
-                                <circle cx="41" cy="-7.5" r="1.2" fill={cfg.starGlow} />
-
-                                <rect x="-18" y="-2.2" width="36" height="1.6" fill={cfg.border} />
-                                <rect x="-18" y="-0.6" width="36" height="14.8" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.8" rx="0.6" />
-                                <rect x="-14" y="1" width="6" height="10" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.5" />
-                                <rect x="8" y="1" width="6" height="10" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.5" rx="0.5" />
-
-                                <rect x="-5" y="0.5" width="10" height="13.7" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.6" rx="0.7" />
-                                <ellipse cx="0" cy="7" rx="3" ry="3" fill={cfg.starGlow} opacity="0.35" filter="url(#glassGlow)" />
-                                <line x1="0" y1="0.5" x2="0" y2="14.2" stroke={cfg.border} strokeWidth="0.5" />
-
-                                <rect x="-17.5" y="-0.6" width="2.2" height="14.8" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-                                <rect x="15.3" y="-0.6" width="2.2" height="14.8" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.4" />
-
-                                <rect x="-22" y="14.2" width="44" height="1.4" fill={cfg.border} />
-                                <rect x="-26" y="15.6" width="52" height="2" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                <rect x="-30" y="17.6" width="60" height="2.2" fill="rgba(6, 10, 18, 0.98)" stroke={cfg.border} strokeWidth="0.9" rx="0.7" />
-                              </g>
-                            )}
-
-                            {/* TYPE 1: BẠCH NGỌC THẠCH MIẾU (HẠ PHẨM & CUNG HƯ: THANH CỔ NGUYÊN BẢN) */}
-                            {cfg.type === 1 && (
-                              <g>
-                                <polygon points="-1.5,-13 1.5,-13 0,-15" fill={cfg.border} />
-                                <circle cx="0" cy="-15.5" r="0.9" fill={cfg.starGlow} />
-
-                                <path
-                                  d="M 0 -13 C -8 -10 -18 -8 -25 -5.5 C -29 -3.5 -32 -3 -34 -7 C -32 -1.5 -21 -1 -11 -1.2 Q 0 -1.2 0 -1.2 Q 0 -1.2 11 -1.2 C 21 -1 32 -1.5 34 -7 C 32 -3 29 -3.5 25 -5.5 C 18 -8 8 -10 0 -13 Z"
-                                  fill={cfg.roofFill}
-                                  stroke={cfg.border}
-                                  strokeWidth="1.2"
-                                />
-                                <path d="M 0 -13 C -10 -10 -20 -7.5 -31 -4.5" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <path d="M 0 -13 C 10 -10 20 -7.5 31 -4.5" fill="none" stroke={highlight} strokeWidth="0.8" />
-                                <circle cx="-33" cy="-5" r="1.1" fill={cfg.starGlow} />
-                                <circle cx="33" cy="-5" r="1.1" fill={cfg.starGlow} />
-
-                                <rect x="-15" y="-1.2" width="30" height="1.4" fill={cfg.border} />
-                                <rect x="-15" y="0.2" width="30" height="14" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.7" rx="0.5" />
-                                <rect x="-11" y="1.5" width="5" height="9" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.4" rx="0.4" />
-                                <rect x="6" y="1.5" width="5" height="9" fill="rgba(6, 12, 22, 0.95)" stroke={cfg.border} strokeWidth="0.4" rx="0.4" />
-
-                                <rect x="-4" y="1" width="8" height="13.2" fill={cfg.primary} stroke={cfg.border} strokeWidth="0.5" rx="0.5" />
-                                <line x1="0" y1="1" x2="0" y2="14.2" stroke={cfg.border} strokeWidth="0.4" />
-
-                                <rect x="-14.5" y="0.2" width="1.8" height="14" fill={cfg.border} />
-                                <rect x="12.7" y="0.2" width="1.8" height="14" fill={cfg.border} />
-
-                                <rect x="-18" y="14.2" width="36" height="1.3" fill={cfg.border} />
-                                <rect x="-22" y="15.5" width="44" height="2" fill={cfg.chamberBg} stroke={cfg.border} strokeWidth="0.6" rx="0.5" />
-                                <rect x="-26" y="17.5" width="52" height="2" fill="rgba(6, 10, 18, 0.98)" stroke={cfg.border} strokeWidth="0.8" rx="0.6" />
-                              </g>
-                            )}
-                          </g>
-
-                          {/* 4. BẢNG TÊN NGỌC BÍCH LAM THỦY TINH THẦN PHẨM RỘNG RÃI */}
-                          {/* 4. BIỂN NGẠCH TIÊN CUNG CỔ ĐIỆN ĐỈNH CAO (ANCIENT XIANXIA PLAQUE) */}
-                          <g transform={`translate(0, ${27 * scale})`}>
-                            {/* Nền bảng biển ngạch gỗ mun / ngọc huyền vũ đen nhung viền phẩm cấp */}
-                            <rect
-                              x={-halfNw}
-                              y="-13"
-                              width={nw}
-                              height="26"
-                              rx="3.5"
-                              fill="rgba(6, 10, 18, 0.94)"
-                              stroke={isRealized ? cfg.border : "rgba(100, 116, 139, 0.6)"}
-                              strokeWidth={isRealized ? "1.3" : "0.9"}
-                              strokeOpacity={isRealized ? "0.95" : "0.5"}
-                            />
-
-                            {/* Viền chỉ vàng / hào quang phẩm cấp bên trong */}
-                            <rect
-                              x={-halfNw + 3}
-                              y="-10"
-                              width={nw - 6}
-                              height="20"
-                              rx="2.5"
-                              fill="none"
-                              stroke={cfg.primary}
-                              strokeWidth="0.8"
-                              strokeOpacity={isRealized ? "0.65" : "0.25"}
-                            />
-
-                            {/* 4 Góc Phù Điêu Hoa Văn Cổ Thạch / Mạ Vàng */}
-                            {isRealized && (
-                              <g stroke={cfg.border} strokeWidth="1.1" fill="none">
-                                <path d={`M ${-halfNw + 6} -13 L ${-halfNw + 1} -13 L ${-halfNw + 1} -8`} />
-                                <path d={`M ${halfNw - 6} -13 L ${halfNw - 1} -13 L ${halfNw - 1} -8`} />
-                                <path d={`M ${-halfNw + 6} 13 L ${-halfNw + 1} 13 L ${-halfNw + 1} 8`} />
-                                <path d={`M ${halfNw - 6} 13 L ${halfNw - 1} 13 L ${halfNw - 1} 8`} />
-                              </g>
-                            )}
-
-                            {/* Đính Linh Thạch / Hạt Ngọc Phẩm Cấp ở 2 TAI MÂY BÊN NGOÀI KHUNG (Không bao giờ bị chữ đè) */}
-                            {isRealized && (
-                              <g>
-                                <circle cx={-halfNw - 3.5} cy="0" r="2.2" fill={cfg.starGlow} stroke={cfg.border} strokeWidth="0.6" />
-                                <circle cx={halfNw + 3.5} cy="0" r="2.2" fill={cfg.starGlow} stroke={cfg.border} strokeWidth="0.6" />
-                              </g>
-                            )}
-
-                            {/* Tên Cung Điện Thư Pháp Hoàng Kim Thần Uy */}
-                            <text
-                              x="0"
-                              y="0.8"
-                              textAnchor="middle"
-                              dominantBaseline="central"
-                              fontSize={palaceName.length > 22 ? "11" : (palaceName.length > 18 ? "11.8" : "12.6")}
-                              fontWeight="900"
-                              fill={isRealized ? (cfg.nameColor || "#fde047") : "#94a3b8"}
-                              letterSpacing="0.3"
-                              style={{
-                                fontFamily: 'var(--font-serif)',
-                                filter: isRealized 
-                                  ? `drop-shadow(0 0 5px ${cfg.starGlow}) drop-shadow(0 1px 2px rgba(0,0,0,0.95))` 
-                                  : 'none',
-                              }}
-                            >
-                              {palaceName}
-                            </text>
-                          </g>
-                        </g>
-                      </g>
-                    );
-                  })}
-                </g>
+                {kimPalaces.map(({ index, art, kind, name, status, active, ready, percent }) => {
+                  const position = palaceCoordinates[index];
+                  if (!position) return null;
+                  const [x, y] = position;
+                  const bottom = !isMobile && y > 745;
+                  const widthLimit = isMobile ? 165 : 224;
+                  const heightLimit = isMobile ? 145 : bottom ? 156 : 186;
+                  const fit = Math.min(widthLimit / art.width, heightLimit / art.height);
+                  const width = art.width * fit;
+                  const height = art.height * fit;
+                  const foot = isMobile ? 43 : bottom ? 43 : 54;
+                  const labelWidth = isMobile ? 155 : 204;
+                  const activate = () => (onOpenKimPalace || setStandaloneKimPalace)(index);
+
+                  return (
+                    <g
+                      key={index}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={name + ', ' + status}
+                      data-palace-index={index}
+                      data-palace-kind={kind}
+                      data-palace-art={art.id}
+                      className={styles.kimPalace}
+                      style={{ '--kim-float-period': (5.6 + index % 5 * .43) + 's', '--kim-float-delay': (-index * .67) + 's' }}
+                      transform={'translate(' + x + ', ' + y + ')'}
+                      onClick={activate}
+                      onKeyDown={event => {
+                        if (event.key !== 'Enter' && event.key !== ' ') return;
+                        event.preventDefault();
+                        activate();
+                      }}
+                    >
+                      <rect x={-Math.max(labelWidth, width) / 2} y={foot - height - 10} width={Math.max(labelWidth, width)} height={height + 56} fill="transparent" />
+                      <ellipse cy={foot - 2} rx={width * .35} ry={isMobile ? 8 : 10} fill="url(#kimPalaceReflection)" pointerEvents="none" />
+                      <image
+                        href={art.url}
+                        x={-width / 2}
+                        y={foot - height}
+                        width={width}
+                        height={height}
+                        data-palace-image
+                        data-generic={art.id === 'hu-cung'}
+                        className={styles.kimPalaceArt}
+                      />
+                      <foreignObject x={-labelWidth / 2} y={foot + 5} width={labelWidth} height={50} pointerEvents="none">
+                        <div className={styles.kimPalaceCaption} data-mobile={isMobile}>
+                          <span className={styles.kimPalaceName}>{name}</span>
+                          {active && (
+                            <span className={styles.kimPalaceStatus}>{ready ? status : kimDanNumber.format(percent) + '% linh lực'}</span>
+                          )}
+                        </div>
+                      </foreignObject>
+                    </g>
+                  );
+                })}
               </svg>
 
-              {/*  TOOLTIP THÔNG TIN CHI TIẾT KHI DI CHUỘT / CHẠM VÀO THIÊN CUNG */}
-              {hoveredPalace && (
-                <div style={{
-                  position: 'absolute',
-                  left: Math.min(950, Math.max(160, (hoveredPalace.pos.x / canvasWidth) * 100 + '%')),
-                  top: Math.min(720, Math.max(80, (hoveredPalace.pos.y / canvasHeight) * 100 + '%')),
-                  transform: 'translate(-50%, -120%)',
-                  zIndex: 100,
-                  pointerEvents: 'none',
-                  minWidth: 260,
-                  maxWidth: 320,
-                  background: 'linear-gradient(165deg, rgba(8, 14, 28, 0.96) 0%, rgba(3, 7, 18, 0.98) 100%)',
-                  border: hoveredPalace.isBottleneck ? '1.5px solid #f97316' : '1.5px solid #38bdf8',
-                  boxShadow: hoveredPalace.isBottleneck 
-                    ? '0 8px 32px rgba(0, 0, 0, 0.9), 0 0 25px rgba(249, 115, 22, 0.5)' 
-                    : '0 8px 32px rgba(0, 0, 0, 0.85), 0 0 20px rgba(56, 189, 248, 0.45)',
-                  borderRadius: 12,
-                  padding: '12px 14px',
-                  backdropFilter: 'blur(12px)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  animation: 'fadeIn 0.2s ease-out'
-                }}>
-                  {/* Header Tooltip */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255, 255, 255, 0.1)', paddingBottom: 6 }}>
-                    <span style={{ fontFamily: 'var(--font-serif)', color: 'var(--color-kim)', fontWeight: 900, fontSize: 13.5, letterSpacing: 0.8 }}>
-                       {hoveredPalace.name}
-                    </span>
-                    <span style={{
-                      fontSize: 9.5,
-                      color: hoveredPalace.isBottleneck ? '#fed7aa' : (hoveredPalace.isRealized ? '#4ade80' : '#38bdf8'),
-                      background: hoveredPalace.isBottleneck ? 'rgba(234, 88, 12, 0.25)' : 'rgba(56, 189, 248, 0.15)',
-                      padding: '2px 6px',
-                      borderRadius: 4,
-                      fontWeight: 800,
-                      border: '1px solid ' + (hoveredPalace.isBottleneck ? '#f97316' : 'rgba(56, 189, 248, 0.3)')
-                    }}>
-                      {hoveredPalace.type}
-                    </span>
-                  </div>
-
-                  {/* Phẩm Cấp & Vật Tọa Trấn */}
-                  <div style={{ fontSize: 11, color: '#fde047', fontWeight: 800, display: 'flex', justifyContent: 'space-between' }}>
-                    <span>✦ Phẩm Cấp: <span style={{ color: '#e0f2fe', fontWeight: 600 }}>{hoveredPalace.rank}</span></span>
-                  </div>
-
-                  <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                    <span><Icon name="shield" size={14} /> Vật Trấn Áp: </span>
-                    <strong style={{ color: hoveredPalace.isRealized ? '#4ade80' : '#fde047' }}>
-                      {hoveredPalace.item}
-                    </strong>
-                  </div>
-
-                  {hoveredPalace.isCurrentActiveSelf && (
-                    <div style={{ fontSize: 11, color: hoveredPalace.isBottleneck ? '#f97316' : '#38bdf8', fontWeight: 700 }}>
-                      Linh Lực: {hoveredPalace.currentExp?.toLocaleString()} / {hoveredPalace.targetExp?.toLocaleString()} EXP ({hoveredPalace.expPercent}%)
-                    </div>
-                  )}
-
-                  {/* Lời Bình / Thơ Đạo */}
-                  <div style={{ fontSize: 11, color: 'var(--text-sub)', lineHeight: 1.4, marginTop: 2, fontStyle: 'italic', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 4 }}>
-                    "{hoveredPalace.desc}"
-                  </div>
-
-                  {hoveredPalace.canSwap && (
-                    <div style={{ fontSize: 10.5, color: '#fde047', fontWeight: 800, textAlign: 'center', marginTop: 2, background: 'rgba(251, 191, 36, 0.15)', padding: '4px 6px', borderRadius: 4 }}>
-                      ✦ Nhấp vào để Đổi Vật Trấn Áp
-                    </div>
-                  )}
-
-                  {hoveredPalace.isBottleneck && (
-                    <div style={{ fontSize: 10.5, color: '#fde047', fontWeight: 800, textAlign: 'center', marginTop: 2, background: 'rgba(234, 88, 12, 0.2)', padding: '3px 6px', borderRadius: 4 }}>
-                      Nhấp vào để mở Khảm Nạm Bảo Vật!
-                    </div>
-                  )}
-                </div>
+              {!onOpenKimPalace && standaloneKimPalace !== null && (
+                <KimDanPalaceDetail
+                  cultivation={contextCultivation || cultivation}
+                  index={standaloneKimPalace}
+                  onClose={() => setStandaloneKimPalace(null)}
+                  onAnchor={anchorPalace}
+                  onSwap={swapAnchor}
+                />
               )}
             </div>
           </div>

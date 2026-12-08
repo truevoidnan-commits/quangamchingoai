@@ -1408,3 +1408,67 @@
     transform: rotate(-360deg);
   }
 }
+
+.kimPalace {
+  cursor: pointer;
+}
+.kimPalace:focus-visible {
+  outline: 2px solid #d8ceab;
+  outline-offset: 2px;
+}
+@keyframes kimPalaceFloat {
+  to { transform: translateY(var(--kim-float-height, -9px)); }
+}
+.kimPalaceArt {
+  pointer-events: none;
+  animation: kimPalaceFloat var(--kim-float-period) ease-in-out var(--kim-float-delay) infinite alternate;
+}
+[data-kim-paused='true'] .kimPalaceArt { animation-play-state: paused; }
+@media (max-width: 768px) {
+  .kimPalaceArt { --kim-float-height: -5px; }
+}
+@media (max-width: 1024px) {
+  :global(.mobile-tab-actions) .kimPalaceArt,
+  :global(.mobile-tab-realm) .kimPalaceArt { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-kim-dan-stage], [data-kim-dan-stage] * { animation: none !important; }
+}
+.kimPalace[data-palace-kind='unrealized'] .kimPalaceArt { opacity: .56; }
+.kimPalace[data-palace-kind='training'] .kimPalaceArt { opacity: .78; }
+.kimPalace[data-palace-kind='ready'] .kimPalaceArt { opacity: .9; }
+.kimPalaceCaption {
+  width: 100%;
+  color: #f0dfb7;
+  font: 700 18px / 1.06 var(--font-serif), serif;
+  text-align: center;
+  text-shadow: 0 1px 2px #050a13, 0 0 5px #050a13;
+}
+.kimPalaceCaption[data-mobile='true'] { font-size: 20px; }
+.kimPalace[data-palace-kind='unrealized'] .kimPalaceCaption { color: #b2c4d8; }
+.kimPalace[data-palace-kind='training'] .kimPalaceCaption { color: #d0e0ed; }
+.kimPalace[data-palace-kind='ready'] .kimPalaceCaption { color: #f4d49a; }
+.kimPalaceName {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.kimPalaceStatus {
+  display: block;
+  margin-top: 2px;
+  color: #c1d7ed;
+  font: 600 13px / 1.05 var(--font-sans), system-ui, sans-serif;
+}
+.kimPalace[data-palace-kind='ready'] .kimPalaceStatus { color: #f4d49a; }
+@media (max-width: 768px) {
+  :global(body.has-sandbox-banner .cultivation-workspace):has([data-kim-dan-stage]) {
+    top: 43px;
+    height: calc(100dvh - 43px);
+  }
+  :global(body.has-sandbox-banner .cultivation-workspace):has([data-kim-dan-stage]) > :global(.mobile-show) {
+    height: calc(100dvh - 89px) !important;
+  }
+}
