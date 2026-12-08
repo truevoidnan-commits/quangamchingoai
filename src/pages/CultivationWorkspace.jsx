@@ -4,6 +4,7 @@ import { useCultivationContext } from '../context/CultivationContext';
 import { getActiveProfile } from '../lib/cultivation';
 import RealmTimeline from '../components/cultivation/RealmTimeline';
 import SidePanelInfo from '../components/cultivation/SidePanelInfo';
+import { KimDanAtlas, KimDanPalaceDetail } from '../components/cultivation/KimDanPalaces';
 import RealmPreviewVisualizer from '../components/cultivation/RealmPreviewVisualizer';
 import DaoAnhGalleryModal from '../components/cultivation/DaoAnhGalleryModal';
 import SwapAnchorModal from '../components/cultivation/SwapAnchorModal';
@@ -32,7 +33,8 @@ export default function CultivationWorkspace() {
     attemptTribulationAll,
     swapModalPalace,
     setSwapModalPalace,
-    swapAnchor
+    swapAnchor,
+    anchorPalace
   } = useCultivationContext();
 
   const navigate = useNavigate();
@@ -40,10 +42,19 @@ export default function CultivationWorkspace() {
   const [tribulationModalData, setTribulationModalData] = useState(null);
   const [breakthroughModalData, setBreakthroughModalData] = useState(null);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [kimPalace, setKimPalace] = useState(null);
+  const [kimAtlas, setKimAtlas] = useState(false);
   const [isSwapMode, setIsSwapMode] = useState(false);
 
   const currentRealm = cultivation?.realm || 'truc_co';
   const activeView = activeRealmView || currentRealm;
+
+  useEffect(() => {
+    if (activeView !== 'kim_dan') {
+      setKimPalace(null);
+      setKimAtlas(false);
+    }
+  }, [activeView]);
 
   // Tự động tắt hoán đổi khi chuyển tab hoặc chuyển cảnh giới
   useEffect(() => {
@@ -264,6 +275,8 @@ export default function CultivationWorkspace() {
             cultivation={{ ...cultivation, realm: activeView }}
             swapMode={isSwapMode}
             onSwapModeChange={setIsSwapMode}
+            onOpenKimPalace={setKimPalace}
+            pauseKimPalaces={kimAtlas || kimPalace !== null}
           />
         </div>
       </div>
@@ -273,8 +286,22 @@ export default function CultivationWorkspace() {
         <SidePanelInfo 
           setTribulationModalData={setTribulationModalData} 
           setBreakthroughModalData={setBreakthroughModalData}
+          kimPalace={kimPalace}
+          onOpenKimPalace={setKimPalace}
+          onOpenKimAtlas={() => setKimAtlas(true)}
         />
       </div>
+
+      {activeView === 'kim_dan' && kimAtlas && <KimDanAtlas onClose={() => setKimAtlas(false)} />}
+      {activeView === 'kim_dan' && kimPalace !== null && (
+        <KimDanPalaceDetail
+          cultivation={cultivation}
+          index={kimPalace}
+          onClose={() => setKimPalace(null)}
+          onAnchor={anchorPalace}
+          onSwap={swapAnchor}
+        />
+      )}
 
       {/* Đạo Anh Đồ Lục Modal */}
       <DaoAnhGalleryModal

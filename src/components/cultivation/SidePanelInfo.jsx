@@ -13,8 +13,6 @@ import {
   LAMP_TIERS, 
   SUPPRESSING_ARTIFACTS, 
   getCombatPowerDisplay,
-  getPalaceCost,
-  getLampPalaceName,
   isAllItemsCollected,
   EXP_FOR_LINH_TANG_BREAKTHROUGH,
   getLinhTangBreakthroughExp,
@@ -24,13 +22,13 @@ import { useNavigate } from 'react-router-dom';
 import { findDaoAnhDefinition } from '../../lib/daoAnhData';
 import DaoAnhToLinhTangModal from './DaoAnhToLinhTangModal';
 import LinhTangOverview from './LinhTangOverview';
+import { KimDanSidebar } from './KimDanPalaces';
 
-export default function SidePanelInfo({ setTribulationModalData, setBreakthroughModalData }) {
+export default function SidePanelInfo({ setTribulationModalData, setBreakthroughModalData, kimPalace, onOpenKimPalace, onOpenKimAtlas }) {
   const navigate = useNavigate();
   const { 
     cultivation, 
     selectedNode, 
-    gainReadingExp,
     absorbLamp,
     unlockNextPhapKhieu,
     khaiKhieu,
@@ -56,9 +54,6 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
     galleryModalOpen,
     setGalleryModalOpen,
     setDaoAnhStrategy,
-    anchorPalace,
-    anchorModalPalace,
-    setAnchorModalPalace,
     setSwapModalPalace,
     dropDaoAnhKiep
   } = useCultivationContext();
@@ -253,7 +248,7 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
       {/* ========================================================
           KHỐI THÔNG TIN TIÊN ĐẠO THỐNG NHẤT (3 CHỈ SỐ: TU VI - CHIẾN LỰC - TIÊN TINH CĂN GIỮA)
          ======================================================== */}
-      {realm !== 'linh_tang' && <div style={{
+      {realm !== 'linh_tang' && realm !== 'kim_dan' && <div style={{
         background: 'linear-gradient(135deg, rgba(16, 25, 39, 0.95) 0%, rgba(10, 16, 26, 0.98) 100%)',
         border: '1px solid rgba(255, 204, 0, 0.35)',
         borderRadius: 14,
@@ -1095,436 +1090,19 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
       {/* ========================================================
           3. KIM ĐAN VIEW
          ======================================================== */}
-      {realm === 'kim_dan' && (() => {
-        const maxThienCung = cultivation?.maxThienCung || 13;
-        const absorbedLamps = cultivation?.absorbedLamps || [];
-        const lampCount = absorbedLamps.length;
-        const selfPalaceCount = maxThienCung - lampCount;
-        const realizedThienCung = cultivation?.realizedThienCung || 0;
-        const currentThienCungExp = cultivation?.currentThienCungExp || 0;
-        const isAllPalacesRealized = realizedThienCung >= selfPalaceCount;
-        const targetExp = getPalaceCost(realizedThienCung + 1);
-        const bottleneckExp = targetExp - 1;
-        const isBottleneck = currentThienCungExp >= bottleneckExp;
-        const expPercent = Math.min(99.99, Math.round((currentThienCungExp / targetExp) * 100 * 100) / 100);
-        const totalRealizedAll = realizedThienCung + lampCount;
-
-        return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* THẺ TRẠNG THÁI TỔNG QUAN KIM ĐAN (NGỌC GIẢN THẦN ĐẠO) */}
-            <div style={{
-              padding: '16px',
-              borderRadius: 14,
-              background: 'linear-gradient(165deg, rgba(16, 24, 40, 0.95) 0%, rgba(8, 14, 26, 0.98) 100%)',
-              border: '1px solid rgba(251, 191, 36, 0.35)',
-              boxShadow: '0 8px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-              position: 'relative',
-              overflow: 'hidden'
-            }}>
-              {/* Vệt sáng vân khí mạ vàng góc trên */}
-              <div style={{
-                position: 'absolute',
-                top: 0,
-                right: 0,
-                width: 100,
-                height: 100,
-                background: 'radial-gradient(circle at top right, rgba(251, 191, 36, 0.12) 0%, transparent 70%)',
-                pointerEvents: 'none'
-              }} />
-
-              {/* Tiêu đề & Tiến trình */}
-              <div className={styles.thienCungHeader}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <Icon name="shield" size={16} />
-                  <span className={styles.thienCungTitle} style={{ fontFamily: 'var(--font-serif)' }}>
-                    THIÊN CUNG KIM ĐAN
-                  </span>
-                </div>
-                <span className={styles.thienCungBadge}>
-                  {totalRealizedAll}/{maxThienCung} Cung Thật
-                </span>
-              </div>
-
-              {/* 13-TINH CHÂU MA TRẬN (CONSTELLATION PROGRESS RADAR) */}
-              <div className={styles.tranDoCard}>
-                <div className={styles.tranDoHeader}>
-                  <span style={{ color: '#94a3b8' }}>Trận Đồ Thập Tam Cung:</span>
-                  <span className={`${styles.tranDoStatusBadge} ${totalRealizedAll === maxThienCung ? styles.statusVienMan : styles.statusTuLuyen}`}>
-                    {totalRealizedAll === maxThienCung ? 'Viên Mãn' : `Đang tu ${realizedThienCung + 1}/${maxThienCung}`}
-                  </span>
-                </div>
-
-                {/* Dải 13 Tinh Châu Tròn */}
-                <div className={styles.tranDoGrid}>
-                  {Array.from({ length: 13 }).map((_, idx) => {
-                    const isRealizedSelf = idx < realizedThienCung;
-                    const isLamp = idx >= selfPalaceCount && (idx - selfPalaceCount) < lampCount;
-                    const isActive = idx === realizedThienCung && !isAllPalacesRealized;
-                    const isLocked = !isRealizedSelf && !isLamp && !isActive;
-
-                    let orbClass = styles.palaceLocked;
-                    let icon = 'lock';
-                    let tooltip = `Thiên Cung #${idx + 1}: Chưa Khai Mở`;
-
-                    if (isRealizedSelf) {
-                      orbClass = styles.palaceRealizedSelf;
-                      icon = 'crown';
-                      tooltip = `Thiên Cung #${idx + 1}: Tự Thân Đã Khai Mở`;
-                    } else if (isLamp) {
-                      orbClass = styles.palaceLamp;
-                      icon = 'lantern';
-                      tooltip = `Thiên Cung #${idx + 1}: Mệnh Đăng Tọa Trấn`;
-                    } else if (isActive) {
-                      orbClass = isBottleneck ? styles.palaceBottleneck : styles.palaceActive;
-                      icon = isBottleneck ? 'flame' : 'bolt';
-                      tooltip = isBottleneck
-                        ? `Thiên Cung #${idx + 1}: Đang Nghẽn Cực Hạn (99.99%)`
-                        : `Thiên Cung #${idx + 1}: Đang Ngưng Tụ Linh Lực`;
-                    }
-
-                    return (
-                      <div
-                        key={`palace-node-${idx}`}
-                        className={`${styles.palaceOrb} ${orbClass}`}
-                        title={tooltip}
-                        aria-label={tooltip}
-                      >
-                        <GlyphIcon value={icon} size={15} />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Thông số & Lực Chiến */}
-              <div className={styles.combatPowerRow}>
-                <span className={styles.combatPowerLabel}>
-                  <span className={styles.swordIconWrap}>
-                    <GlyphIcon value="sword" size={13} />
-                  </span>
-                  Lực Chiến Kim Đan:
-                </span>
-                <strong className={styles.combatPowerValue} style={{ color: 'var(--color-kim)', fontSize: 13, textShadow: '0 0 8px rgba(251, 191, 36, 0.4)' }}>
-                  {calculatedCombatPower}
-                </strong>
-              </div>
-            </div>
-
-            {/* DUY NHẤT: THẺ THIÊN CUNG TỰ THÂN ĐANG NẠP LINH LỰC (ACTIVE CULTIVATING PALACE) */}
-            {!isAllPalacesRealized && (
-              <div style={{
-                padding: '16px',
-                borderRadius: 14,
-                background: isBottleneck 
-                  ? 'linear-gradient(165deg, rgba(45, 20, 10, 0.96) 0%, rgba(18, 12, 28, 0.98) 100%)'
-                  : 'linear-gradient(165deg, rgba(14, 28, 50, 0.95) 0%, rgba(8, 16, 32, 0.98) 100%)',
-                border: isBottleneck ? '1.5px solid #f97316' : '1.5px solid rgba(56, 189, 248, 0.45)',
-                boxShadow: isBottleneck 
-                  ? '0 0 25px rgba(249, 115, 22, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.1)' 
-                  : '0 8px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-                position: 'relative',
-                overflow: 'hidden'
-              }}>
-                {/* 4 Góc Hoa Văn Cổ Phong */}
-                <div style={{
-                  position: 'absolute',
-                  inset: 0,
-                  border: isBottleneck ? '1px solid rgba(251, 191, 36, 0.2)' : '1px solid rgba(56, 189, 248, 0.15)',
-                  margin: 3,
-                  borderRadius: 11,
-                  pointerEvents: 'none'
-                }} />
-
-                {/* Header Thẻ Đang Mở */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 8,
-                      background: isBottleneck ? 'rgba(249, 115, 22, 0.2)' : 'rgba(56, 189, 248, 0.15)',
-                      border: isBottleneck ? '1px solid #f97316' : '1px solid rgba(56, 189, 248, 0.4)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 14
-                    }}>
-                      {isBottleneck ? <Icon name="crown" size={14} /> : <Icon name="bolt" size={14} />}
-                    </div>
-                    <div>
-                      <strong style={{
-                        color: isBottleneck ? '#fde047' : '#38bdf8',
-                        fontSize: 13.5,
-                        fontFamily: 'var(--font-serif)',
-                        display: 'block',
-                        letterSpacing: 0.3
-                      }}>
-                        Thiên Cung Tự Thân #{realizedThienCung + 1}
-                      </strong>
-                      <span style={{ fontSize: 10.5, color: '#94a3b8' }}>
-                        {isBottleneck ? 'Đã đạt nút thắt cực hạn' : 'Đang ngưng tụ chân khí'}
-                      </span>
-                    </div>
-                  </div>
-                  <span style={{
-                    fontSize: 10.5,
-                    padding: '3px 9px',
-                    borderRadius: 10,
-                    fontWeight: 800,
-                    color: isBottleneck ? '#fed7aa' : '#7dd3fc',
-                    background: isBottleneck ? 'rgba(234, 88, 12, 0.35)' : 'rgba(56, 189, 248, 0.15)',
-                    border: '1px solid ' + (isBottleneck ? '#f97316' : 'rgba(56, 189, 248, 0.4)'),
-                    boxShadow: isBottleneck ? '0 0 8px rgba(249, 115, 22, 0.5)' : 'none'
-                  }}>
-                    {isBottleneck ? '99.99% NÚT THẮT' : 'ĐANG TỤ KHÍ'}
-                  </span>
-                </div>
-
-                {/* Thanh Tiến Độ Linh Lực Hoạt Hóa */}
-                <div style={{ position: 'relative' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 6 }}>
-                    <span style={{ color: '#cbd5e1' }}>Linh lực tích lũy:</span>
-                    <strong style={{
-                      color: isBottleneck ? '#fde047' : '#38bdf8',
-                      fontFamily: 'var(--font-serif)',
-                      fontSize: 12.5,
-                      textShadow: isBottleneck ? '0 0 6px rgba(253, 224, 71, 0.6)' : '0 0 6px rgba(56, 189, 248, 0.6)'
-                    }}>
-                      {currentThienCungExp.toLocaleString()} / {targetExp.toLocaleString()} ({expPercent}%)
-                    </strong>
-                  </div>
-                  {/* Khung rãnh chứa linh lực */}
-                  <div style={{
-                    height: 12,
-                    background: 'rgba(4, 8, 16, 0.9)',
-                    borderRadius: 6,
-                    overflow: 'hidden',
-                    border: '1px solid rgba(255, 255, 255, 0.15)',
-                    padding: 1.5,
-                    boxSizing: 'border-box'
-                  }}>
-                    <div style={{
-                      height: '100%',
-                      width: ((currentThienCungExp / targetExp) * 100) + '%',
-                      borderRadius: 4,
-                      background: isBottleneck 
-                        ? 'linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #fde047 100%)' 
-                        : 'linear-gradient(90deg, #0284c7 0%, #38bdf8 50%, #7dd3fc 100%)',
-                      boxShadow: isBottleneck ? '0 0 12px #f97316' : '0 0 10px #38bdf8',
-                      transition: 'width 0.4s ease'
-                    }} />
-                  </div>
-                </div>
-
-                {/* CHỈ DẪN TU HÀNH & NÚT HÀNH ĐỘNG */}
-                {isBottleneck ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
-                    <div style={{
-                      fontSize: 11.5,
-                      color: '#fed7aa',
-                      background: 'rgba(234, 88, 12, 0.18)',
-                      padding: '10px 12px',
-                      borderRadius: 8,
-                      border: '1px solid rgba(249, 115, 22, 0.4)',
-                      lineHeight: 1.5
-                    }}>
-                      <strong>ĐÃ ĐẠT 99.99% LINH LỰC!</strong> Nhấp nút bên dưới để chọn một Bảo Vật trong Túi Trữ Vật khảm nạm vào Cung, hoàn tất 100% Cung Thật!
-                    </div>
-
-                    <button
-                      onClick={() => {
-                        if (setAnchorModalPalace) {
-                          setAnchorModalPalace(realizedThienCung);
-                        }
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '12px 14px',
-                        borderRadius: 10,
-                        background: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
-                        border: '1.5px solid #fef08a',
-                        color: '#000000',
-                        fontWeight: 900,
-                        fontSize: 13,
-                        letterSpacing: 0.5,
-                        cursor: 'pointer',
-                        boxShadow: '0 0 25px rgba(245, 158, 11, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.5)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 6
-                      }}
-                    >
-                      KHẢM NẠM BẢO VẬT (HÓA CUNG THẬT)
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(56, 189, 248, 0.08)',
-                    border: '1px solid rgba(56, 189, 248, 0.2)',
-                    fontSize: 11,
-                    color: '#94a3b8'
-                  }}>
-                    <span>Đọc truyện tích lũy tu vi để nạp linh lực</span>
-                    <button
-                      onClick={() => navigate('/library')}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: 6,
-                        background: 'rgba(56, 189, 248, 0.2)',
-                        border: '1px solid rgba(56, 189, 248, 0.45)',
-                        color: '#38bdf8',
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Đọc Truyện ➔
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* KHỐI THAI NGHÉN ĐẠO ANH (KHI TOÀN BỘ 13 CUNG ĐÃ HOÀN TẤT) */}
-            {isAllPalacesRealized && (
-              <div style={{
-                padding: '16px',
-                borderRadius: 14,
-                background: 'linear-gradient(165deg, rgba(30, 18, 56, 0.92) 0%, rgba(15, 23, 42, 0.96) 100%)',
-                border: '1px solid rgba(217, 70, 239, 0.45)',
-                boxShadow: '0 8px 32px -4px rgba(168, 85, 247, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.1)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-                boxSizing: 'border-box'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Icon name="crown" size={15} />
-                    <span style={{ fontFamily: 'var(--font-serif)', color: '#f5d0fe', fontWeight: 800, fontSize: 12.5, letterSpacing: 0.5 }}>
-                      THAI NGHÉN ĐẠO ANH
-                    </span>
-                  </div>
-                  <span style={{
-                    fontSize: 11,
-                    color: (cultivation?.daoAnhExp || cultivation?.currentThienCungExp || 0) >= 10000 ? '#facc15' : '#e2e8f0',
-                    fontWeight: 800,
-                    background: 'rgba(0, 0, 0, 0.45)',
-                    padding: '3px 8px',
-                    borderRadius: 8,
-                    border: '1px solid rgba(217, 70, 239, 0.3)'
-                  }}>
-                    {Math.min(10000, (cultivation?.daoAnhExp || cultivation?.currentThienCungExp || 0)).toLocaleString()} / 10.000
-                  </span>
-                </div>
-
-                <div style={{ width: '100%', height: 8, background: 'rgba(0,0,0,0.6)', borderRadius: 4, overflow: 'hidden', border: '1px solid rgba(217, 70, 239, 0.35)' }}>
-                  <div 
-                    style={{ 
-                      height: '100%', 
-                      width: ((Math.min(10000, (cultivation?.daoAnhExp || cultivation?.currentThienCungExp || 0)) / 10000) * 100) + '%',
-                      background: 'linear-gradient(90deg, #a855f7 0%, #ec4899 50%, #facc15 100%)',
-                      boxShadow: '0 0 12px rgba(236, 72, 153, 0.7)',
-                      borderRadius: 4,
-                      transition: 'width 0.4s ease'
-                    }} 
-                  />
-                </div>
-
-                <div style={{
-                  fontSize: 11.5,
-                  color: 'var(--text-sub)',
-                  lineHeight: 1.5,
-                  background: 'rgba(217, 70, 239, 0.08)',
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(217, 70, 239, 0.2)'
-                }}>
-                  Toàn bộ <strong>13 Chân Cung Thần Phẩm</strong> đã viên mãn khai mở. Khi tích lũy đủ 10.000 Tu Vi, đạo hữu có thể Hóa Sinh Đạo Anh để đột phá Nguyên Anh Kỳ!
-                </div>
-
-                {(cultivation?.daoAnhExp || cultivation?.currentThienCungExp || 0) >= 10000 ? (
-                  <button
-                    onClick={() => {
-                      try {
-                        if (manifestDaoAnh) {
-                          manifestDaoAnh();
-                        } else if (attemptTribulationAll) {
-                          attemptTribulationAll();
-                        }
-                        if (setActiveRealmView) setActiveRealmView('nguyen_anh');
-                      } catch (err) {
-                        alert(err.message || 'Lỗi khi hóa sinh Đạo Anh!');
-                      }
-                    }}
-                    style={{
-                      width: '100%',
-                      padding: '11px 14px',
-                      borderRadius: 8,
-                      background: 'linear-gradient(135deg, #a855f7 0%, #ec4899 50%, #eab308 100%)',
-                      border: '1px solid rgba(255, 255, 255, 0.4)',
-                      color: '#ffffff',
-                      fontWeight: 900,
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      boxShadow: '0 0 20px rgba(236, 72, 153, 0.6)'
-                    }}
-                  >
-                    <Icon name="bolt" size={14} /> HÓA SINH ĐẠO ANH
-                  </button>
-                ) : (
-                  getActiveProfile() === 'sandbox' ? (
-                    <button
-                      onClick={() => {
-                        if (gainReadingExp) gainReadingExp(1000);
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '9px 12px',
-                        borderRadius: 8,
-                        background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.12) 0%, rgba(217, 70, 239, 0.08) 100%)',
-                        border: '1px dashed rgba(217, 70, 239, 0.4)',
-                        color: '#f0abfc',
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                      title="Kích hoạt Tụ Khí thai nghén Đạo Anh (+1000 EXP - Chỉ dành cho Thử Nghiệm)"
-                      id="btn-quick-tu-khi-thai-nghen"
-                    >
-                      <Icon name="orb" size={14} /> Tụ Khí Thai Nghén (+1.000 EXP)
-                    </button>
-                  ) : (
-                    <div style={{
-                      fontSize: 11,
-                      color: '#94a3b8',
-                      textAlign: 'center',
-                      padding: '8px 12px',
-                      background: 'rgba(0, 0, 0, 0.25)',
-                      borderRadius: 8,
-                      border: '1px solid rgba(255, 255, 255, 0.06)'
-                    }}>
-                      Đọc thêm truyện để tích lũy đủ 10.000 EXP thai nghén Đạo Anh
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })()}{/* ========================================================
+      {realm === 'kim_dan' && (
+        <KimDanSidebar
+          cultivation={cultivation}
+          selected={kimPalace}
+          onSelect={onOpenKimPalace}
+          onAtlas={onOpenKimAtlas}
+          onReset={handleTanTuVi}
+          onRead={() => navigate('/library')}
+          onManifest={() => {
+            if (manifestDaoAnh()) setActiveRealmView('nguyen_anh');
+          }}
+        />
+      )}{/* ========================================================
           4. NGUYÊN ANH / GIẢ ANH VIEW
          ======================================================== */}
       {(realm === 'nguyen_anh' || realm === 'gia_anh') && (() => {
@@ -1918,30 +1496,32 @@ export default function SidePanelInfo({ setTribulationModalData, setBreakthrough
       {/* ========================================================
           5. NÚT TẢN TU VI (HÓA PHÀM TRÙNG TU)
          ======================================================== */}
-      <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-        <button
-          onClick={handleTanTuVi}
-          style={{
-            width: '100%',
-            padding: '8px 12px',
-            borderRadius: 8,
-            background: 'rgba(239, 68, 68, 0.08)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#f87171',
-            fontSize: 11.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            transition: 'all 0.2s ease'
-          }}
-          title="Xóa sạch tu vi, quay về phàm nhân để tu luyện lại từ đầu"
-        >
-          <span><Icon name="skull" size={14} /> TẢN TU VI</span>
-        </button>
-      </div>
+      {realm !== 'kim_dan' && (
+        <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+          <button
+            onClick={handleTanTuVi}
+            style={{
+              width: '100%',
+              padding: '8px 12px',
+              borderRadius: 8,
+              background: 'rgba(239, 68, 68, 0.08)',
+              border: '1px solid rgba(239, 68, 68, 0.3)',
+              color: '#f87171',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              transition: 'all 0.2s ease'
+            }}
+            title="Xóa sạch tu vi, quay về phàm nhân để tu luyện lại từ đầu"
+          >
+            <span><Icon name="skull" size={14} /> TẢN TU VI</span>
+          </button>
+        </div>
+      )}
 
       {/* MODAL TUYỂN CHỌN 5 ĐẠO ANH HÓA 5 BÍ TÀNG */}
       <DaoAnhToLinhTangModal
