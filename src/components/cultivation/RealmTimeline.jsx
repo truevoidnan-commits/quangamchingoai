@@ -6,7 +6,7 @@ const REALM_DATA = [
   {
     key: 'ngung_khi',
     order: 1,
-    name: 'NGƯNG KHÍ KỲ',
+    name: 'Ngưng Khí Kỳ',
     icon: 'wave',
     getDetails: (cultivation) => {
       const level = cultivation?.ngungKhiLevel || 1;
@@ -21,7 +21,7 @@ const REALM_DATA = [
   {
     key: 'truc_co',
     order: 2,
-    name: 'TRÚC CƠ KỲ',
+    name: 'Trúc Cơ Kỳ',
     icon: 'yin-yang',
     getDetails: (cultivation) => {
       const opened = cultivation?.phapKhieu !== undefined ? cultivation.phapKhieu : 0;
@@ -40,7 +40,7 @@ const REALM_DATA = [
   {
     key: 'kim_dan',
     order: 3,
-    name: 'KIM ĐAN KỲ',
+    name: 'Kim Đan Kỳ',
     icon: 'crown',
     getDetails: (cultivation) => {
       const maxCung = cultivation?.maxThienCung || 13;
@@ -58,7 +58,7 @@ const REALM_DATA = [
   {
     key: 'nguyen_anh',
     order: 4,
-    getName: (cultivation) => (cultivation?.realm === 'gia_anh' ? 'GIẢ ANH KỲ' : 'NGUYÊN ANH KỲ'),
+    getName: (cultivation) => (cultivation?.realm === 'gia_anh' ? 'Giả Anh Kỳ' : 'Nguyên Anh Kỳ'),
     icon: 'meditation',
     getDetails: (cultivation) => {
       const daoAnhCount = cultivation?.daoAnhs?.length || 13;
@@ -72,7 +72,7 @@ const REALM_DATA = [
   {
     key: 'linh_tang',
     order: 5,
-    name: 'LINH TÀNG KỲ',
+    name: 'Linh Tàng Kỳ',
     icon: 'shield',
     getDetails: (cultivation) => {
       const tangs = cultivation?.linhTangs || [];
@@ -105,90 +105,56 @@ export default function RealmTimeline() {
   const currentRank = REALM_RANKS[currentRealm] || 1;
 
   return (
-    <div className="realm-timeline realm-stepper-container">
-      <div className="realm-stepper-connector" />
-      {REALM_DATA.map((item) => {
-        const isCompleted = item.order < currentRank;
-        const isCurrent = item.order === currentRank;
-        const isLocked = item.order > currentRank;
-        const isViewing = activeView === item.key || (item.key === 'nguyen_anh' && activeView === 'gia_anh');
-        const details = item.getDetails(cultivation);
-        const displayName = item.getName ? item.getName(cultivation) : item.name;
+    <nav aria-labelledby="cultivation-path-heading">
+      <ol className="ink-realm-path">
+        {REALM_DATA.map((item) => {
+          const isCompleted = item.order < currentRank;
+          const isCurrent = item.order === currentRank;
+          const isViewing = activeView === item.key || (item.key === 'nguyen_anh' && activeView === 'gia_anh');
+          const details = item.getDetails(cultivation);
+          const displayName = item.getName ? item.getName(cultivation) : item.name;
+          const status = isCurrent ? 'Hiện tại' : isCompleted ? 'Đã đạt' : 'Chưa mở';
 
-        return (
-          <button
-            key={item.key}
-            type="button"
-            className={`timeline-item stepper-card ${isCurrent ? 'current' : isCompleted ? 'completed' : 'locked'} ${isViewing ? 'viewing' : ''}`}
-            onClick={() => setActiveRealmView(item.key)}
-            title={`Bấm để xem ${displayName}`}
-            aria-current={isCurrent ? 'step' : undefined}
-          >
-            {/* Hàng 1: Icon + Tên cảnh giới + Huy hiệu trạng thái nhỏ bên phải */}
-            <div className="stepper-card-header">
-              <div className="stepper-icon-wrap">
-                <Icon name={item.icon} size={15} />
-              </div>
-              <div className="stepper-title">
-                {displayName}
-              </div>
-              <div className="stepper-badge-wrap">
-                {isCurrent ? (
-                  <span className="stepper-badge badge-current" aria-label="Hiện tại" title="Cảnh giới hiện tại">
-                    <span className="pulsing-glow-dot" />
-                    <span>Hiện tại</span>
+          return (
+            <li key={item.key} className="ink-realm-item">
+              <button
+                type="button"
+                className="ink-realm"
+                data-realm-status={isCurrent ? 'current' : isCompleted ? 'completed' : 'locked'}
+                onClick={() => setActiveRealmView(item.key)}
+                aria-current={isCurrent ? 'step' : undefined}
+                aria-pressed={isViewing}
+              >
+                <span className="ink-realm-seal" aria-hidden="true">
+                  <Icon name={item.icon} size={15} />
+                </span>
+                <span className="ink-realm-copy">
+                  <span className="ink-realm-title">{displayName}</span>
+                  <span className="ink-realm-detail">
+                    {isCompleted ? details.completedText : isCurrent ? details.currentText : details.lockedText}
                   </span>
-                ) : isCompleted ? (
-                  <span className="stepper-badge badge-completed" aria-label="Đã đạt" title="Đã đạt">
-                    <Icon name="check" size={10} />
-                    <span>Đã đạt</span>
-                  </span>
-                ) : (
-                  <span className="stepper-badge badge-locked" aria-label="Chưa mở" title="Chưa mở">
-                    <Icon name="lock" size={10} />
-                    <span>Chưa mở</span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Hàng 2: Dòng phụ mô tả tiến độ */}
-            <div className="stepper-sub-row">
-              <span className="stepper-sub">
-                {isCompleted ? details.completedText : isCurrent ? details.currentText : details.lockedText}
-              </span>
-            </div>
-
-            {/* Thẻ trạng thái đặc biệt (Cực Cảnh 121 / ĐANG XEM) */}
-            {(isViewing || details.has121Badge || details.is121Ready) && (
-              <div className="stepper-special-tags-row">
-                {isViewing && (
-                  <span className="stepper-viewing-tag" aria-label="Đang xem cảnh giới này">
-                    <Icon name="eye" size={10} /> ĐANG XEM
-                  </span>
-                )}
-                {details.has121Badge && (
-                  <span className="cuc-canh-chip achieved">
-                    <Icon name="sparkles" size={10} /> Cực Cảnh 121
-                  </span>
-                )}
-                {details.is121Ready && (
-                  <span className="cuc-canh-chip ready">
-                    <Icon name="bolt" size={10} /> Cực Cảnh 121
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Mini Progress Bar 3px ở đáy thẻ */}
-            {details.hasProgress && (isCurrent || isViewing) && (
-              <div className="stepper-progress-wrap">
-                <div className="stepper-progress-bar" style={{ width: `${details.progressPercent}%` }} />
-              </div>
-            )}
-          </button>
-        );
-      })}
-    </div>
+                  {(isViewing || details.has121Badge || details.is121Ready) && (
+                    <span className="ink-realm-marks">
+                      {isViewing && <span className="ink-view-mark"><Icon name="eye" size={12} /> Đang xem</span>}
+                      {details.has121Badge && <span className="ink-extreme-mark"><Icon name="sparkles" size={11} /> Cực Cảnh 121</span>}
+                      {details.is121Ready && <span className="ink-extreme-mark" title="Sẵn sàng đột phá"><Icon name="bolt" size={11} /> Cực Cảnh 121</span>}
+                    </span>
+                  )}
+                  {details.hasProgress && (isCurrent || isViewing) && (
+                    <span className="ink-realm-progress" aria-hidden="true">
+                      <span style={{ width: `${details.progressPercent}%` }} />
+                    </span>
+                  )}
+                </span>
+                <span className="ink-realm-status">
+                  {!isCurrent && <Icon name={isCompleted ? 'check' : 'lock'} size={11} />}
+                  {status}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }

@@ -1605,6 +1605,88 @@ function CucCanhYinYangBadge({ is121Unlocked }) {
   );
 }
 
+const FULL_NGUYEN_ANH_PORTRAIT_SCALE = {
+  da_hon_don_so_khai: 1.13,
+  da_van_menh_hu_vo: 1.09,
+  da_diet_the_loi_viem_dong: 1.06,
+  da_chung_yen_tich_diet: 1.11,
+};
+
+function placeDaoAnhPortrait(portrait, size, edges) {
+  const { bounds, transform, pos, nodeScale, fitLeft, fitRight, targetScale } = portrait;
+  const growth = size - 144;
+  const x = -72 - growth * (bounds?.cx ?? 0.5);
+  const y = -76 - growth * (bounds?.cy ?? 0.5);
+  if (!bounds) return { size, x, y };
+
+  const [translateX, translateY, fittedScale] = transform.match(/-?[\d.]+/g).map(Number);
+  const breathingScale = nodeScale * 1.02;
+  const imageScale = breathingScale * fittedScale;
+  const centerX = pos.x + breathingScale * translateX + imageScale * (-72 + 144 * bounds.cx);
+  const centerY = pos.y + breathingScale * translateY + imageScale * (-76 + 144 * bounds.cy);
+  const halfWidth = size * bounds.w * imageScale / 2;
+  const halfHeight = size * bounds.h * imageScale / 2;
+  const left = centerX - halfWidth;
+  const right = centerX + halfWidth;
+  const top = centerY - halfHeight - 4;
+  const bottom = centerY + halfHeight;
+  const dx = edges
+    ? (fitLeft || targetScale > 1 ? Math.max(0, edges.left - left) : 0)
+      + (fitRight || targetScale > 1 ? Math.min(0, edges.right - right) : 0)
+    : 0;
+  const dy = edges && targetScale > 1
+    ? Math.max(0, edges.top - top) + Math.min(0, edges.bottom - bottom)
+    : 0;
+  return {
+    size,
+    x: x + dx / imageScale,
+    y: y + dy / imageScale,
+    left: left + dx,
+    right: right + dx,
+    top: top + dy,
+    bottom: bottom + dy,
+  };
+}
+
+function getPortraitOverlap(first, second) {
+  if (first.left === undefined || second.left === undefined) return 0;
+  return Math.max(0, Math.min(
+    Math.min(first.right, second.right) - Math.max(first.left, second.left),
+    Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top),
+  ));
+}
+
+function fitExpandedDaoAnhPortraits(portraits, size, edges) {
+  const place = (portrait, fraction) => placeDaoAnhPortrait(
+    portrait, size * (1 + (portrait.targetScale - 1) * fraction), edges,
+  );
+  const base = portraits.map(portrait => place(portrait, 0));
+  const full = portraits.map(portrait => place(portrait, 1));
+
+  return portraits.map((portrait, index) => {
+    if (portrait.targetScale === 1) return base[index];
+    const fraction = portraits.reduce((limit, neighbor, other) => {
+      if (index === other) return limit;
+      const originalOverlap = getPortraitOverlap(base[index], base[other]);
+      if (getPortraitOverlap(full[index], full[other]) <= originalOverlap) return limit;
+
+      // Share the available room with a neighboring portrait that can also grow.
+      let low = 0;
+      let high = limit;
+      for (let step = 0; step < 7; step += 1) {
+        const middle = (low + high) / 2;
+        if (getPortraitOverlap(place(portrait, middle), place(neighbor, middle)) <= originalOverlap) {
+          low = middle;
+        } else {
+          high = middle;
+        }
+      }
+      return low;
+    }, 1);
+    return place(portrait, fraction);
+  });
+}
+
 export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: propCultivation, swapMode: propSwapMode, onSwapModeChange, onOpenKimPalace, pauseKimPalaces }) {
   const { 
     cultivation: contextCultivation, 
@@ -1655,6 +1737,8 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
       setDaoAnhEdges({
         left: (Math.max(0, bounds.left) - matrix.e) / matrix.a,
         right: (Math.min(document.documentElement.clientWidth, bounds.right) - matrix.e) / matrix.a,
+        top: (Math.max(0, bounds.top) - matrix.f) / matrix.d,
+        bottom: (Math.min(document.documentElement.clientHeight, bounds.bottom) - matrix.f) / matrix.d,
       });
     };
     measureEdges();
@@ -3500,8 +3584,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
         const lampCount = lampList.length;
         const existingDaoAnhs = cultivation?.daoAnhs || [];
         const daoAnhCount = existingDaoAnhs.length;
-        const portraitSize = daoAnhCount === 13 ? 144 * 1.45 : 144;
-        const portraitGrowth = portraitSize - 144;
+        const baselinePortraitSize = daoAnhCount === 13 ? 144 * 1.45 : 144;
         const totalThienMenh = cultivation?.totalThienMenh || 0;
         const maxKiepCount = existingDaoAnhs.filter(d => (d.currentKiep || 0) >= 5).length;
         const focusedDaoAnhObj = focusedDaoAnhId !== null ? (() => {
@@ -3613,6 +3696,25 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
 
         const currentDaoAnhCount = existingDaoAnhs.length || 11;
         const palaceCoordinates = getDaoAnhMatrixLayout(currentDaoAnhCount, isMobile);
+        const portraits = existingDaoAnhs.map((daoAnh, index) => {
+          const definition = findDaoAnhDefinition(daoAnh, cultivation);
+          const currentKiep = daoAnh.currentKiep || 0;
+          const pos = palaceCoordinates[index] || palaceCoordinates[0];
+          return {
+            definition,
+            pos,
+            nodeScale: (pos.scale || 1) * 1.30,
+            bounds: daoAnhCount === 13 ? getDaoAnhBBox(definition, currentKiep) : null,
+            transform: getDaoAnhSvgTransform(definition, currentKiep),
+            fitRight: definition?.id === 'da_cam_ky_cuc_dao',
+            fitLeft: isMobile && definition?.id === 'da_cuu_chuyen_luan_hoi',
+            targetScale: activeViewRealm === 'nguyen_anh' && daoAnhCount === 13 && !pos.isCenter
+              ? FULL_NGUYEN_ANH_PORTRAIT_SCALE[definition?.id] ?? 1
+              : 1,
+          };
+        });
+        const portraitPlacements = fitExpandedDaoAnhPortraits(portraits, baselinePortraitSize, daoAnhEdges);
+
 
         const getTierConfig = (tier) => {
           switch (tier) {
@@ -4289,35 +4391,14 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
 
                 {/* ─── QUẦN THỂ ĐẠO ANH BẢN NGUYÊN TỌA TRẤN THEO ĐÚNG SỐ THIÊN CUNG THỰC TẾ ─── */}
                 {existingDaoAnhs.map((daoAnh, idx) => {
-                  const pos = palaceCoordinates[idx] || palaceCoordinates[0];
+                  const { pos, nodeScale, definition: daoAnhDef, transform: portraitTransform } = portraits[idx];
+                  const { x: portraitX, y: portraitY, size: portraitSize } = portraitPlacements[idx];
                   const currentKiep = daoAnh.currentKiep || 0;
                   const isMaxKiep = currentKiep >= 5;
                   const expPercent = Math.min(100, Math.floor(((daoAnh.currentExp || 0) / (daoAnh.maxExp || KIEP_EXP_REQUIREMENTS[currentKiep] || 5000)) * 100));
                   const isReady80 = expPercent >= 80 && !isMaxKiep;
-                  
                   const arch = { name: 'Đạo Anh', color: '#fbbf24' };
-                  const daoAnhDef = findDaoAnhDefinition(daoAnh, cultivation);
-                  const nodeScale = (pos.scale || 1.0) * 1.30;
-                  const portraitBounds = portraitGrowth ? getDaoAnhBBox(daoAnhDef, currentKiep) : null;
-                  const portraitTransform = getDaoAnhSvgTransform(daoAnhDef, currentKiep);
-                  let portraitShift = 0;
-                  const fitRight = daoAnhDef?.id === 'da_cam_ky_cuc_dao';
-                  const fitLeft = isMobile && daoAnhDef?.id === 'da_cuu_chuyen_luan_hoi';
-                  if (portraitBounds && daoAnhEdges && (fitRight || fitLeft)) {
-                    const translateX = Number.parseFloat(portraitTransform.slice('translate('.length));
-                    const fittedScale = Number.parseFloat(portraitTransform.split('scale(')[1]);
-                    const centerX = -72 + 144 * portraitBounds.cx;
-                    const halfWidth = portraitSize * portraitBounds.w / 2;
-                    // Account for the 1.02 scale at the peak of spiritBreathing.
-                    const breathingScale = nodeScale * 1.02;
-                    const edgeX = pos.x + breathingScale *
-                      (translateX + fittedScale * (centerX + (fitRight ? halfWidth : -halfWidth)));
-                    const correction = fitRight
-                      ? Math.min(0, daoAnhEdges.right - edgeX)
-                      : Math.max(0, daoAnhEdges.left - edgeX);
-                    portraitShift = correction / (breathingScale * fittedScale);
-                  }
-                  
+
                   const isSelectedForSwap = isSwapMode && swapSelectedIdx !== null && swapSelectedIdx === idx;
 
                   const handleNodeClick = () => {
@@ -4410,8 +4491,8 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
                                 <g transform={portraitTransform}>
                                   <image
                                     href={getAssetUrl(getDaoAnhEvolutionImage(daoAnhDef, currentKiep, 'thumb'))}
-                                    x={-72 - portraitGrowth * (portraitBounds?.cx ?? 0.5) + portraitShift}
-                                    y={-76 - portraitGrowth * (portraitBounds?.cy ?? 0.5)}
+                                    x={portraitX}
+                                    y={portraitY}
                                     width={portraitSize}
                                     height={portraitSize}
                                     preserveAspectRatio="xMidYMid meet"

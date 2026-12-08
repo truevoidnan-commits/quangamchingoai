@@ -143,3 +143,47 @@
   background: rgba(234, 88, 12, 0.3);
   border-color: #fb923c;
 }
+
+/* Full switcher in the cultivation folio. */
+.switcherContainer[data-ink-profile] {
+  flex: none;
+  padding: 9px 5px 0;
+  gap: 4px;
+  border: 0;
+  border-block-start: 1px solid var(--ink-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+[data-ink-profile] .profileLabel {
+  color: var(--ink-muted);
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: .04em;
+}
+[data-ink-profile] .profileValue {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink-jade);
+}
+[data-ink-profile] .sandboxText { color: var(--ink-gold); }
+[data-ink-profile] .switchBtn {
+  align-self: start;
+  justify-content: start;
+  min-height: 44px;
+  width: auto;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-text);
+  transform: none;
+  transition: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+[data-ink-profile] .switchBtn:hover {
+  color: var(--ink-title);
+  background: #cad9ca18;
+}

@@ -12,6 +12,9 @@ import { getLampImageUrl } from '../../lib/artifactIcons';
 import { DAO_ANH_LIST, getDaoAnhElementType } from '../../lib/daoAnhData';
 import { resolveGateArtwork } from './linhTangArtwork';
 import styles from './LinhTangVisualizer.module.css';
+import divineRimDesktop from '../../assets/images/linh_tang/divine-gate-rim-desktop.webp';
+import divineRimTablet from '../../assets/images/linh_tang/divine-gate-rim-tablet.webp';
+import divineRimMobile from '../../assets/images/linh_tang/divine-gate-rim-mobile.webp';
 
 const SACRED_GATE_ARTIFACTS = [
   { 
@@ -65,6 +68,16 @@ const SACRED_GATE_ARTIFACTS = [
 ];
 
 const GATE_NUMERALS = ['I', 'II', 'III', 'IV', 'V'];
+
+function DivineGateRim() {
+  return (
+    <picture className={styles.divineGateRim} data-thanh-mon-rim="" aria-hidden="true">
+      <source media="(max-width: 767px)" srcSet={divineRimMobile} />
+      <source media="(max-width: 1024px)" srcSet={divineRimTablet} />
+      <img src={divineRimDesktop} alt="" draggable={false} />
+    </picture>
+  );
+}
 
 export default function LinhTangVisualizer() {
   const context = useCultivationContext();
@@ -332,6 +345,7 @@ export default function LinhTangVisualizer() {
                       </div>
                     </div>
                   )}
+                  {isThanTang && <DivineGateRim />}
                 </div>
 
                 {/* THÔNG TIN CHÂN BỆ ĐÁ (TINH GIẢN, KHÔNG CẮT CHỮ, KHÔNG EMOJI) */}

@@ -3,7 +3,7 @@ import React from 'react';
 import { getActiveProfile, setActiveProfile } from '../../lib/cultivation';
 import styles from './ProfileSwitcher.module.css';
 
-export default function ProfileSwitcher({ compact = false, className = '' }) {
+export default function ProfileSwitcher({ compact = false, className = '', ink = false }) {
   const profile = getActiveProfile();
   const isSandbox = profile === 'sandbox';
 
@@ -51,6 +51,7 @@ export default function ProfileSwitcher({ compact = false, className = '' }) {
 
   return (
     <div
+      data-ink-profile={ink || undefined}
       className={`${styles.switcherContainer} ${
         isSandbox ? styles.sandboxContainer : styles.realContainer
       } ${className}`}
