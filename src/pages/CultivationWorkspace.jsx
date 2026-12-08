@@ -139,119 +139,40 @@ export default function CultivationWorkspace() {
         </button>
       </div>
 
-      {/* 1. LEFT COLUMN: Realm Timeline & Navigation */}
-      <div className={`cultivation-col-left ${mobileTab === 'realm' ? 'mobile-show' : ''}`}>
-        {/* Navigation Back to Library */}
-        <div 
-          onClick={handleSmartBack}
-          style={{ 
-            display: 'flex', 
-            alignItems: 'center', 
-            gap: 10, 
-            marginBottom: 16, 
-            cursor: 'pointer',
-            padding: '8px 12px',
-            borderRadius: 8,
-            background: 'rgba(34, 195, 240, 0.08)',
-            border: '1px solid var(--cult-border)',
-            transition: 'all 0.2s ease'
-          }}
-          title="Quay lại"
-        >
-          <span style={{ fontSize: 16, color: 'var(--accent-cyan)' }}>←</span>
-          <span style={{ fontFamily: 'var(--font-serif)', fontSize: 13.5, fontWeight: 700, letterSpacing: 1, color: 'var(--text-main)' }}>
-            QUAY LẠI
-          </span>
-        </div>
+      <aside
+        className={`cultivation-col-left cultivation-ink-sidebar ${mobileTab === 'realm' ? 'mobile-show' : ''}`}
+        aria-labelledby="cultivation-path-heading"
+      >
+        <button type="button" onClick={handleSmartBack} className="ink-back">
+          <Icon name="chevron-left" size={17} /> Quay lại
+        </button>
 
-        {/* Profile Switcher (Real vs Sandbox) */}
-        <div style={{ marginBottom: 14 }}>
-          <ProfileSwitcher />
-        </div>
+        <ProfileSwitcher ink />
 
-        <div style={{ fontSize: 11, letterSpacing: 1.5, color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 8 }}>
-          CẢNH GIỚI TU LUYỆN
-        </div>
-        
-        {/* Realm Timeline Switcher */}
+        <h2 id="cultivation-path-heading" className="ink-heading">
+          Cảnh giới tu luyện
+        </h2>
         <RealmTimeline />
 
-        {/* Dedicated Tàng Bảo Điện Button */}
-        <button
-          onClick={() => navigate('/sanctum')}
-          style={{
-            marginTop: 14,
-            padding: '9px 12px',
-            borderRadius: 8,
-            background: 'linear-gradient(135deg, rgba(255, 204, 0, 0.16) 0%, rgba(34, 195, 240, 0.12) 100%)',
-            border: '1.5px solid var(--color-kim)',
-            color: 'var(--color-kim)',
-            fontSize: 11.5,
-            fontWeight: 800,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            width: '100%',
-            boxShadow: '0 0 10px rgba(255, 204, 0, 0.2)'
-          }}
-          title="Mở Tàng Bảo Điện (Mệnh Đăng, Bảo Vật Trấn Áp & Túi Đồ)"
-        >
-          <span><Icon name="shield" size={14} /> TÀNG BẢO ĐIỆN</span>
-        </button>
-        {/* Dedicated Xuất Sao Lưu Tu Vi Button */}
-        <button
-          onClick={() => setBackupModalOpen(true)}
-          style={{
-            marginTop: 8,
-            padding: '8px 12px',
-            borderRadius: 8,
-            background: 'rgba(56, 189, 248, 0.08)',
-            border: '1px solid rgba(56, 189, 248, 0.3)',
-            color: '#38bdf8',
-            fontSize: 11.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            width: '100%',
-            transition: 'all 0.2s ease',
-          }}
-          title="Xuất sao lưu tu vi (Chỉ đọc, tải file JSON hoặc sao chép vào Ghi chú)"
-        >
-          <span><Icon name="package" size={14} /> XUẤT SAO LƯU TU VI</span>
-        </button>
-
-        {/* Quick Tu Linh Tran - Chỉ dành cho hồ sơ Thử Nghiệm (Sandbox) */}
-        {getActiveProfile() === 'sandbox' && currentRealm !== 'linh_tang' && activeView !== 'linh_tang' && (
-          <button
-            onClick={() => gainReadingExp(1000)}
-            style={{
-              marginTop: 8,
-              padding: '8px 12px',
-              borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px dashed rgba(255, 204, 0, 0.4)',
-              color: 'var(--color-kim)',
-              fontSize: 11.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              width: '100%'
-            }}
-            title="Kích hoạt Tụ Linh Trận bổ sung nhanh linh khí (+1000 EXP - Chỉ dành cho Thử Nghiệm)"
-            id="btn-quick-tu-linh-tran"
-          >
-            <span><Icon name="bolt" size={14} /> Tụ Linh Trận (+1.000 EXP)</span>
+        <div className="ink-sidebar-actions">
+          <button type="button" onClick={() => navigate('/sanctum')} className="ink-treasury">
+            <Icon name="shield" size={16} /> Tàng Bảo Điện
           </button>
-        )}
-      </div>
+          <button type="button" onClick={() => setBackupModalOpen(true)}>
+            <Icon name="package" size={16} /> Xuất Sao Lưu Tu Vi
+          </button>
+          {getActiveProfile() === 'sandbox' && currentRealm !== 'linh_tang' && activeView !== 'linh_tang' && (
+            <button
+              type="button"
+              onClick={() => gainReadingExp(1000)}
+              title="Kích hoạt Tụ Linh Trận bổ sung nhanh linh khí (+1000 EXP - Chỉ dành cho Thử Nghiệm)"
+              id="btn-quick-tu-linh-tran"
+            >
+              <Icon name="bolt" size={16} /> Tụ Linh Trận (+1.000 EXP)
+            </button>
+          )}
+        </div>
+      </aside>
 
       {/* 2. CENTER COLUMN: Celestial Array Visualizer (100% Tối Giản & Tràn Viền Tuyệt Đối) */}
       <div className={`cultivation-col-center ${mobileTab === 'visualizer' ? 'mobile-show' : ''}`}>
