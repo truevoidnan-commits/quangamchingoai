@@ -41,6 +41,22 @@
   color: #ffcc00;
 }
 
+@media (width < 1024px) {
+  .readingWidthSection {
+    display: none;
+  }
+}
+
+.widthEndpoint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.readingWidthSection .slider:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: 5px;
+}
+
 /* Slider */
 .sliderRow {
   display: flex;
