@@ -1,6 +1,7 @@
 import BottomSheet from '../ui/BottomSheet';
 import { READING_THEMES, FONT_OPTIONS } from '../../hooks/useReadingSettings';
 import styles from './ReadingSettings.module.css';
+import { READING_WIDTH } from '../../lib/storage.js';
 import { IconCheck } from '../ui/Icon';
 
 /**
@@ -11,6 +12,9 @@ export default function ReadingSettings({ isOpen, onClose, settings, onUpdate })
 
   const fontPercent = Math.min(100, Math.max(0, ((settings.fontSize - 13) / (26 - 13)) * 100));
   const linePercent = Math.min(100, Math.max(0, ((settings.lineHeight - 1.4) / (2.4 - 1.4)) * 100));
+
+  const { min: minWidth, max: maxWidth, step: widthStep } = READING_WIDTH;
+  const widthPercent = (settings.readingWidth - minWidth) / (maxWidth - minWidth) * 100;
 
   return (
     <BottomSheet isOpen={isOpen} onClose={onClose} title="Tuỳ chỉnh đọc sách">
@@ -72,6 +76,29 @@ export default function ReadingSettings({ isOpen, onClose, settings, onUpdate })
               aria-label="Giãn dòng"
             />
             <span className={styles.lineIconMax} aria-hidden="true">≡</span>
+          </div>
+        </div>
+
+        <div className={`${styles.section} ${styles.readingWidthSection}`}>
+          <div className={styles.labelRow}>
+            <label className={styles.label} htmlFor="reader-content-width">Chiều rộng vùng đọc</label>
+            <strong className={styles.labelValue}>{settings.readingWidth}%</strong>
+          </div>
+          <div className={styles.sliderRow}>
+            <span className={styles.widthEndpoint} aria-hidden="true">Hẹp</span>
+            <input
+              id="reader-content-width"
+              type="range"
+              min={minWidth}
+              max={maxWidth}
+              step={widthStep}
+              value={settings.readingWidth}
+              aria-valuetext={`${settings.readingWidth}%`}
+              onChange={e => onUpdate({ readingWidth: Number(e.target.value) })}
+              className={styles.slider}
+              style={{ '--progress': `${widthPercent}%` }}
+            />
+            <span className={styles.widthEndpoint} aria-hidden="true">Rộng</span>
           </div>
         </div>
 

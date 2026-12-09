@@ -336,18 +336,28 @@ export function saveReadingProgress(novelId, progress) {
 
 // ---- Reading Settings ----
 
+export const READING_WIDTH = { min: 40, max: 90, step: 5, defaultValue: 65 };
+
 const DEFAULT_SETTINGS = {
   fontSize: 17,
   lineHeight: 1.85,
   fontFamily: 'serif',
   theme: 'dark',
   paragraphSpacing: 1.2,
+  readingWidth: READING_WIDTH.defaultValue,
 };
 
 export function getReadingSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    if (!raw) return DEFAULT_SETTINGS;
+    const settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const { min, max, step, defaultValue } = READING_WIDTH;
+    const width = settings.readingWidth;
+    settings.readingWidth = Number.isFinite(width)
+      ? Math.min(max, Math.max(min, min + Math.round((width - min) / step) * step))
+      : defaultValue;
+    return settings;
   } catch {
     return DEFAULT_SETTINGS;
   }

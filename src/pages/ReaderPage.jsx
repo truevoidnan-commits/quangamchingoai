@@ -71,7 +71,7 @@ export default function ReaderPage() {
   const gestureRef = useRef(null);
   const positionTimerRef = useRef(null);
   const searchPositionTimerRef = useRef(null);
-  const pendingTypographyRef = useRef(null);
+  const pendingReflowRef = useRef(null);
   const visualAnchorRef = useRef(null);
   const lastRecordedScrollRef = useRef({ scrollY: 0, percent: 0, paraIndex: 0 });
   const fontCoordinatorRef = useRef(null);
@@ -88,7 +88,7 @@ export default function ReaderPage() {
 
   const cancelPositioning = useCallback((keepVisualAnchor = false) => {
     clearTimeout(searchPositionTimerRef.current);
-    pendingTypographyRef.current = null;
+    pendingReflowRef.current = null;
     if (!keepVisualAnchor) visualAnchorRef.current = null;
     fontCoordinatorRef.current.cancel();
   }, []);
@@ -373,16 +373,16 @@ export default function ReaderPage() {
   }, []);
 
   const handleUpdateSettings = useCallback((updates) => {
-    const changesTypography = ['fontFamily', 'fontSize', 'lineHeight'].some(
+    const changesLayout = ['fontFamily', 'fontSize', 'lineHeight', 'readingWidth'].some(
       key => updates[key] !== undefined && updates[key] !== settings[key],
     );
-    if (changesTypography) {
+    if (changesLayout) {
       scrollIntentRef.current?.reset();
       const visual = visualAnchorRef.current;
-      const anchor = pendingTypographyRef.current?.anchor || fontCoordinatorRef.current.activeAnchor
+      const anchor = pendingReflowRef.current?.anchor || fontCoordinatorRef.current.activeAnchor
         || (visual && Math.abs(visual.scrollY - window.scrollY) <= 1 ? visual.anchor : getReadingAnchor(document));
       cancelPositioning();
-      pendingTypographyRef.current = { anchor };
+      pendingReflowRef.current = { anchor };
     }
     updateSettings(updates);
   }, [settings, updateSettings, cancelPositioning]);
@@ -471,14 +471,14 @@ export default function ReaderPage() {
   }, [activeNovelId, chapterId, chapter?.id, isContentLoading, searchKeyword]);
 
   useLayoutEffect(() => {
-    const request = pendingTypographyRef.current;
+    const request = pendingReflowRef.current;
     if (!request || !scrollRef.current || isContentLoading) return;
-    pendingTypographyRef.current = null;
+    pendingReflowRef.current = null;
     const coordinator = fontCoordinatorRef.current;
     coordinator.prepare(document, request.anchor);
     const sessionId = coordinator.scheduleRealignments(document, scrollRef.current);
     return () => coordinator.cancel(sessionId);
-  }, [settings.fontFamily, settings.fontSize, settings.lineHeight, isContentLoading]);
+  }, [settings.fontFamily, settings.fontSize, settings.lineHeight, settings.readingWidth, isContentLoading]);
 
   // Chu kỳ ngộ đạo 60s lặp lại liên tục (cứ 60s tăng tu vi âm thầm & bắt đầu vòng mới)
   const [cycleSeconds, setCycleSeconds] = useState(() => { const saved = localStorage.getItem(getCultivationKey('pending_seconds')); return saved && !isNaN(parseInt(saved, 10)) ? parseInt(saved, 10) : 0; });
@@ -1188,6 +1188,7 @@ export default function ReaderPage() {
           fontSize: `${settings.fontSize}px`,
           fontFamily: fontCss,
           lineHeight: settings.lineHeight,
+          '--reader-content-width': `${settings.readingWidth}%`,
         }}
       >
         {isContentLoading && (

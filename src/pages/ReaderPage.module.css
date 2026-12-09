@@ -411,6 +411,26 @@
   letter-spacing: 0.01em;
 }
 
+@media (min-width: 1024px) {
+  .content {
+    max-width: none;
+    padding-inline: 0;
+    /* Restore the reading anchor against the final line layout before paint. */
+    transition: none;
+  }
+
+  .content > :is(.chapterNavTop, .chapterTitle, .notFound) {
+    max-width: calc(var(--max-content-width) - 48px);
+    margin-inline: auto;
+  }
+
+  .paragraph {
+    width: var(--reader-content-width);
+    margin-inline: auto;
+    margin-bottom: 1.18em;
+  }
+}
+
 .loadingWrap {
   display: flex;
   justify-content: center;
