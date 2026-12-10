@@ -1,3 +1,4 @@
+import { openDB } from 'idb';
 import { logSyncEvent } from './syncLog.js';
 /**
  * Quản lý sổ đồng bộ (Ledger), cờ bẩn (Dirty flags) và bia mộ (Tombstones) cho local-first sync
@@ -33,42 +34,205 @@ export function getDeviceId() {
   }
 }
 
+const ledgerBaselines = new WeakMap();
+const ledgerAccounts = new WeakMap();
+const LEGACY_ARCHIVE_KEY = 'legacy:v1';
+const nodeStorage = typeof process !== 'undefined' && Boolean(process.versions?.node);
+let ledgerDatabase;
+
+function getLedgerDatabase() {
+  ledgerDatabase ??= openDB(LEDGER_KEY, 1, {
+    upgrade(db) { db.createObjectStore('state'); },
+    terminated() { ledgerDatabase = null; },
+  }).catch(error => {
+    ledgerDatabase = null;
+    throw error;
+  });
+  return ledgerDatabase;
+}
+
+async function getExistingLedgerDatabase() {
+  if (ledgerDatabase) return ledgerDatabase;
+  let absent = false;
+  const db = await openDB(LEDGER_KEY, 1, {
+    upgrade(_db, _oldVersion, _newVersion, transaction) {
+      absent = true;
+      transaction.done.catch(() => {});
+      transaction.abort();
+    },
+    terminated() { ledgerDatabase = null; },
+  }).catch(error => {
+    if (absent && error?.name === 'AbortError') return null;
+    throw error;
+  });
+  if (db) {
+    if (ledgerDatabase) db.close();
+    else ledgerDatabase = Promise.resolve(db);
+  }
+  return ledgerDatabase ?? null;
+}
+
+function normalizeLedger(ledger) {
+  ledger ??= {};
+  ledger.novels ??= {};
+  ledger.cultivation ??= { lastSyncedRev: 0, lastSyncedLocalSeq: 0, lastCloudUpdatedAt: 0 };
+  if (typeof ledger.cultivation.lastSyncedLocalSeq !== 'number') {
+    ledger.cultivation.lastSyncedLocalSeq = ledger.cultivation.lastSyncedRev || 0;
+  }
+  return ledger;
+}
+
+function readLegacyLedger() {
+  const raw = localStorage.getItem(LEDGER_KEY);
+  return normalizeLedger(raw ? JSON.parse(raw) : null);
+}
+
+function trackLedger(ledger, userId) {
+  if (userId) ledgerAccounts.set(ledger, userId);
+  ledgerBaselines.set(ledger, JSON.parse(JSON.stringify(ledger)));
+  return ledger;
+}
+
 export function getSyncLedger() {
+  if (!nodeStorage) throw new Error('Cần đọc ledger theo tài khoản qua IndexedDB.');
   try {
-    const raw = localStorage.getItem(LEDGER_KEY);
-    const ledger = raw ? JSON.parse(raw) : { novels: {}, cultivation: { lastSyncedRev: 0, lastSyncedLocalSeq: 0, lastCloudUpdatedAt: 0 } };
-    if (!ledger.cultivation) {
-      ledger.cultivation = { lastSyncedRev: 0, lastSyncedLocalSeq: 0, lastCloudUpdatedAt: 0 };
-    } else if (typeof ledger.cultivation.lastSyncedLocalSeq !== 'number') {
-      ledger.cultivation.lastSyncedLocalSeq = ledger.cultivation.lastSyncedRev || 0;
-    }
-    return ledger;
+    return trackLedger(readLegacyLedger());
   } catch {
-    return { novels: {}, cultivation: { lastSyncedRev: 0, lastSyncedLocalSeq: 0, lastCloudUpdatedAt: 0 } };
+    return trackLedger(normalizeLedger(null));
   }
 }
 
-export function saveSyncLedger(ledger) {
-  try {
-    localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger));
-  } catch (e) {
-    console.warn('Lỗi khi lưu tcl_sync_ledger:', e);
+function accountLedgerKey(userId) {
+  if (typeof userId !== 'string' || !userId) throw new Error('Thiếu tài khoản để đọc sổ đồng bộ.');
+  return 'account:' + userId;
+}
+
+function projectLegacyLedger(raw, userId) {
+  const projected = normalizeLedger(null);
+  if (!raw) return projected;
+  let legacy;
+  try { legacy = JSON.parse(raw); } catch {
+    projected.legacyOwnershipUnverified = true;
+    return projected;
+  }
+  projected.legacyOwnershipUnverified = Boolean(legacy?.lastSyncedAt ||
+    Object.keys(legacy?.novels ?? {}).length || legacy?.cultivation?.lastSyncedRev ||
+    legacy?.cultivation?.lastSyncedPending || legacy?.cultivation?.conflictPending);
+  projected.novels = Object.fromEntries(Object.entries(legacy?.novels ?? {}).flatMap(([id, entry]) => {
+    const path = entry?.lastSyncedContentPath;
+    const prefix = userId + '/' + id + '.';
+    if (id.includes('/') || typeof path !== 'string' || !path.startsWith(prefix) ||
+        !/^(?:[0-9a-f-]{36}\.[0-9a-f]{64}\.)?(?:json\.gz|zip)$/.test(path.slice(prefix.length))) {
+      return [];
+    }
+    // The path identifies the owner of the content version, not of legacy metadata, progress or Tu Vi.
+    const scoped = { lastSyncedContentPath: path };
+    for (const field of ['lastPulledContentAt', 'lastPushedContentAt']) {
+      if (Number.isFinite(entry[field])) scoped[field] = entry[field];
+    }
+    return [[id, scoped]];
+  }));
+  return projected;
+}
+
+export function needsLedgerAccountConfirmation(ledger) {
+  return ledger?.legacyOwnershipUnverified === true && !ledger.lastSyncedAt;
+}
+
+export async function getLatestSyncLedger(userId) {
+  if (nodeStorage) return getSyncLedger();
+  const key = accountLedgerKey(userId);
+  const db = await getExistingLedgerDatabase();
+  if (db) {
+    const tx = db.transaction('state');
+    const [scoped, archive] = await Promise.all([tx.store.get(key), tx.store.get(LEGACY_ARCHIVE_KEY)]);
+    await tx.done;
+    if (scoped) return trackLedger(normalizeLedger(scoped), userId);
+    if (archive) return trackLedger(projectLegacyLedger(archive.raw, userId), userId);
+  }
+  return trackLedger(projectLegacyLedger(localStorage.getItem(LEDGER_KEY), userId), userId);
+}
+
+const monotonicLedgerFields = new Set([
+  'lastSyncedAt', 'lastPulledContentAt', 'lastPushedContentAt', 'lastSyncedMetaAt', 'lastSyncedProgressAt',
+]);
+
+function mergeLedgerFields(latest, baseline, draft, section) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  for (const [key, next] of Object.entries(draft ?? {})) {
+    if (next === undefined || same(next, baseline?.[key])) continue;
+    if (monotonicLedgerFields.has(key) && typeof next === 'number') {
+      latest[key] = Math.max(latest[key] || 0, next);
+    } else {
+      // Two writers of the same version or OCC field must read again before committing.
+      const current = latest[key];
+      if (baseline && !same(current, baseline[key]) && !same(current, next)) {
+        throw new Error('Sổ đồng bộ đã đổi trong lúc lưu (' + section + '). Hãy đồng bộ lại.');
+      }
+      Object.defineProperty(latest, key, { value: next, writable: true, enumerable: true, configurable: true });
+    }
   }
 }
 
-export function getNovelLastSyncedProgressAt(novelId) {
+function mergeLedger(latest, ledger) {
+  const baseline = ledgerBaselines.get(ledger);
+  const { novels, cultivation, ...rest } = ledger;
+  const { novels: baseNovels, cultivation: baseCultivation, ...baseRest } = baseline ?? {};
+  mergeLedgerFields(latest, baseline && baseRest, rest, 'trạng thái');
+  mergeLedgerFields(latest.cultivation, baseCultivation, cultivation, 'Tu Vi');
+  for (const [id, draft] of Object.entries(novels ?? {})) {
+    const entry = Object.hasOwn(latest.novels, id) ? latest.novels[id] : {};
+    mergeLedgerFields(entry, baseline && (Object.hasOwn(baseNovels ?? {}, id) ? baseNovels[id] : {}), draft, 'truyện');
+    if (Object.keys(entry).length) {
+      Object.defineProperty(latest.novels, id, { value: entry, writable: true, enumerable: true, configurable: true });
+    }
+  }
+  return latest;
+}
+
+export async function saveSyncLedger(ledger, userId) {
+  let latest;
+  if (nodeStorage) {
+    latest = mergeLedger(readLegacyLedger(), ledger);
+    localStorage.setItem(LEDGER_KEY, JSON.stringify(latest));
+  } else {
+    const key = accountLedgerKey(userId);
+    if (ledgerAccounts.get(ledger) !== userId) throw new Error('Sổ đồng bộ không thuộc tài khoản đang xử lý.');
+    const db = await getLedgerDatabase();
+    const tx = db.transaction('state', 'readwrite');
+    const completion = tx.done;
+    completion.catch(() => {});
+    // The transaction is also the cross-tab serialization boundary.
+    try {
+      const [stored, archive] = await Promise.all([tx.store.get(key), tx.store.get(LEGACY_ARCHIVE_KEY)]);
+      const legacy = archive ?? { raw: localStorage.getItem(LEDGER_KEY) };
+      if (!archive) await tx.store.put(legacy, LEGACY_ARCHIVE_KEY);
+      latest = mergeLedger(stored ? normalizeLedger(stored) : projectLegacyLedger(legacy.raw, userId), ledger);
+      await tx.store.put(latest, key);
+      await completion;
+    } catch (error) {
+      try { tx.abort(); } catch {}
+      await completion.catch(() => {});
+      throw error;
+    }
+  }
+  Object.assign(ledger, latest);
+  trackLedger(ledger, userId);
+}
+
+export async function getNovelLastSyncedProgressAt(novelId, userId) {
   if (!novelId) return 0;
-  const ledger = getSyncLedger();
+  const ledger = await getLatestSyncLedger(userId);
   return ledger.novels?.[novelId]?.lastSyncedProgressAt || 0;
 }
 
-export function setNovelLastSyncedProgressAt(novelId, timestamp) {
+export async function setNovelLastSyncedProgressAt(novelId, timestamp, userId) {
   if (!novelId) return;
-  const ledger = getSyncLedger();
+  const ledger = await getLatestSyncLedger(userId);
   if (!ledger.novels) ledger.novels = {};
   if (!ledger.novels[novelId]) ledger.novels[novelId] = {};
   ledger.novels[novelId].lastSyncedProgressAt = timestamp;
-  saveSyncLedger(ledger);
+  await saveSyncLedger(ledger, userId);
 }
 
 /**
@@ -305,3 +469,39 @@ export function clearPendingCultivationRequest() {
   } catch {}
 }
 
+function novelConflictWarningKey(userId, novelId) {
+  return 'tcl_novel_conflict:' + JSON.stringify([userId, novelId]);
+}
+
+export function getNovelConflictWarning(userId, novelId) {
+  try {
+    return localStorage.getItem(novelConflictWarningKey(userId, novelId));
+  } catch {
+    return null;
+  }
+}
+
+export async function rememberNovelConflict(userId, novelId) {
+  const key = novelConflictWarningKey(userId, novelId);
+  const value = crypto.randomUUID();
+  if (!nodeStorage) await (await getLedgerDatabase()).put('state', value, key);
+  localStorage.setItem(key, value);
+}
+
+export async function getLatestNovelConflictWarning(userId, novelId) {
+  if (nodeStorage) return getNovelConflictWarning(userId, novelId);
+  const db = await getExistingLedgerDatabase();
+  return db?.get('state', novelConflictWarningKey(userId, novelId));
+}
+
+export async function clearNovelConflictWarning(userId, novelId, expected) {
+  if (!expected) return;
+  const key = novelConflictWarningKey(userId, novelId);
+  if (!nodeStorage) {
+    const db = await getLedgerDatabase();
+    const tx = db.transaction('state', 'readwrite');
+    if (await tx.store.get(key) === expected) await tx.store.delete(key);
+    await tx.done;
+  }
+  if (getNovelConflictWarning(userId, novelId) === expected) localStorage.removeItem(key);
+}

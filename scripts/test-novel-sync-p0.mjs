@@ -153,6 +153,7 @@ async function device(name, mobile) {
     }
     if (url.pathname === '/rest/v1/novels') {
       if (method === 'GET') {
+        if (metadataError === 'list' && !url.searchParams.has('id')) return json({ message: 'Fixture list unavailable' }, 503);
         trace.push([name, 'metadata read', row?.chapter_count, row?.content_updated_at]);
         const filter = url.searchParams.get('deleted_at');
         const match = url.searchParams.get('id');
@@ -207,26 +208,46 @@ async function device(name, mobile) {
       supabase.auth.getSession = async () => ({ data: { session: { user: { id: userId } } } });
       supabase.auth.getUser = async () => ({ data: { user: { id: userId } } });
       if (action === 'seed') {
-        const item = { id: novelId, title: 'P0 novel', updatedAt: input.meta ?? 2000,
+        const item = { id: novelId, title: 'P0 novel', isHidden: Boolean(input.hidden), updatedAt: input.meta ?? 2000,
           chapterCount: input.chapters.length };
         await db.saveNovel(item, { skipDirty: true });
         await db.saveChaptersBulk(input.chapters, { skipDirty: true });
         storage.addToLibrary(item, { touch: false });
-        ledger.saveSyncLedger({ novels: { [novelId]: { lastPulledContentAt: input.point ?? 1000,
-          lastSyncedContentPath: input.base,
-          lastSyncedMetaAt: 2000 } }, lastSyncedAt: 1000 });
+        const seedLedger = await ledger.getLatestSyncLedger(userId);
+        seedLedger.novels[novelId] = { lastPulledContentAt: input.point ?? 1000, lastSyncedContentPath: input.base, lastSyncedMetaAt: 2000 };
+        seedLedger.lastSyncedAt = 1000;
+        await new Promise((resolve, reject) => {
+          const open = indexedDB.open(ledger.LEDGER_KEY, 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('state');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const database = open.result;
+            const transaction = database.transaction('state', 'readwrite');
+            transaction.objectStore('state').put(seedLedger, 'account:' + userId);
+            transaction.oncomplete = () => { database.close(); resolve(); };
+            transaction.onabort = () => { database.close(); reject(transaction.error); };
+          };
+        });
         if (input.dirty) ledger.markNovelDirty(novelId, 1100, input.dirty);
       } else if (action === 'auto') {
         return auto.runAutoSync(supabase, { force: true });
       } else if (action === 'manual') {
         return sync.performSync(supabase, { userId, mode: 'normal',
           onConflictNovel: input.choice ? () => input.choice : null });
+      } else if (action === 'ledger-failure') {
+        const original = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value, key) {
+          if (this.name === 'state' && key === 'account:' + userId) throw new DOMException('fixture ledger full', 'QuotaExceededError');
+          return original.call(this, value, key);
+        };
+        try { return await sync.resyncNovel(novelId, { supabase, userId }); }
+        finally { IDBObjectStore.prototype.put = original; }
       } else if (action === 'merge') {
         return sync.resyncNovel(novelId, { supabase, userId });
       } else if (action === 'compare') {
         return sync.compareNovelContent(supabase, userId, input.row, await db.getChapters(novelId));
       } else if (action === 'inspect') {
-        return sync.inspectNovelSync(supabase, userId, novelId, 'P0 novel');
+        return sync.inspectNovelSync(supabase, userId, novelId, 'P0 novel', input);
       } else if (action === 'device-state') {
         const cultivation = await import('/src/lib/cultivation.js');
         return { localStorage: { ...localStorage }, otherChapters: await db.getChapters('other-novel'),
@@ -259,7 +280,7 @@ async function device(name, mobile) {
         mount();
       } else if (action === 'local') {
         const snapshot = await db.getNovelContentSnapshot(novelId);
-        const state = ledger.getSyncLedger();
+        const state = await ledger.getLatestSyncLedger(userId);
         return { chapters: await db.getChapters(novelId), dirty: ledger.getDirtyNovelDetails(novelId),
           point: ledger.getContentSyncPoint(state, novelId), base: state.novels[novelId]?.lastSyncedContentPath,
           edits: snapshot.edits, deletions: snapshot.deletions, pendingDeletions: snapshot.deletions.map(entry => entry.id),
@@ -270,6 +291,7 @@ async function device(name, mobile) {
 }
 
 async function scenario(name, run, b = {}) {
+  if (process.env.NOVEL_P0_FILTER && !new RegExp(process.env.NOVEL_P0_FILTER).test(name)) return;
   reset();
   let desktop, phone;
   try {
@@ -325,7 +347,7 @@ try {
     await b.reload();
     await b.call('open-sync-page');
     await b.page.getByRole('button', { name: 'Quét kiểm tra độ lệch' }).click({ timeout: 5000 });
-    await b.page.getByText('Tất cả truyện trong Thư viện đều khớp số chương với Cloud!').waitFor({ timeout: 5000 });
+    await b.page.getByText('Nội dung khớp ở tất cả truyện đã quét.').waitFor({ timeout: 5000 });
     assert.deepEqual((await b.call('local')).chapters, chapters);
     assert.deepEqual(readCloud(), chapters);
   });
@@ -346,7 +368,7 @@ try {
     await b.call('open-sync-page');
     await b.page.getByRole('button', { name: 'Quét kiểm tra độ lệch' }).click({ timeout: 5000 });
     await b.page.getByText(/Lỗi giải nén nội dung truyện từ Cloud/).waitFor({ timeout: 5000 });
-    assert.equal(await b.page.getByText('Tất cả truyện trong Thư viện đều khớp số chương với Cloud!').count(), 0);
+    assert.equal(await b.page.getByText('Nội dung khớp ở tất cả truyện đã quét.').count(), 0);
     assert.equal(trace.some(event => event[1] === 'upload'), false);
   }, { chapters });
   await scenario('diagnostic separates missing, inaccessible, broken and valid historical snapshots', async (_a, b) => {
@@ -880,6 +902,207 @@ try {
     assert.deepEqual(readCloud(), expected);
     assert.deepEqual(readPayload(path), chapters);
   }, { chapters });
+
+
+
+  await scenario('legacy migration on two startup tabs archives once and isolates account ledgers', async () => {
+    const fresh = await device('migration', false);
+    const peer = await fresh.page.context().newPage();
+    try {
+      await peer.goto(origin + '/fixture');
+      const legacy = {
+        lastSyncedAt: 4321,
+        unknownField: { retained: true },
+        cultivation: { lastSyncedRev: 17, lastSyncedPending: 20 },
+        novels: {
+          shared: { lastSyncedContentPath: 'account-a/shared.json.gz', lastPushedContentAt: 1234, lastSyncedProgressAt: 555 },
+          other: { lastSyncedContentPath: 'account-b/other.json.gz', lastPulledContentAt: 2345 },
+          noBase: { lastPulledContentAt: 3456 },
+        },
+      };
+      await fresh.page.evaluate(value => localStorage.setItem('tcl_sync_ledger', JSON.stringify(value)), legacy);
+      const reads = await Promise.all([fresh.page, peer].map(page => page.evaluate(async () => {
+        const { getLatestSyncLedger } = await import('/src/lib/sync/syncLedger.js');
+        window.fixtureMigrationLedger = await getLatestSyncLedger('account-a');
+        return window.fixtureMigrationLedger;
+      })));
+      assert.deepEqual(reads[0], reads[1]);
+      assert.deepEqual(reads[0].novels, {
+        shared: { lastSyncedContentPath: 'account-a/shared.json.gz', lastPushedContentAt: 1234 },
+      });
+      assert.equal(reads[0].cultivation.lastSyncedRev, 0);
+      assert.equal(reads[0].lastSyncedAt, undefined);
+      await Promise.all([fresh.page, peer].map((page, side) => page.evaluate(async index => {
+        const { saveSyncLedger } = await import('/src/lib/sync/syncLedger.js');
+        const ledger = window.fixtureMigrationLedger;
+        ledger.novels.shared[index ? 'lastSyncedProgressAt' : 'lastSyncedMetaAt'] = index ? 3333 : 2222;
+        await saveSyncLedger(ledger, 'account-a');
+      }, side)));
+      const result = await peer.evaluate(async () => {
+        const ledger = await import('/src/lib/sync/syncLedger.js');
+        const a = await ledger.getLatestSyncLedger('account-a');
+        localStorage.setItem(ledger.LEDGER_KEY, JSON.stringify({
+          novels: { other: { lastSyncedContentPath: 'account-b/other.zip', lastPulledContentAt: 99999 } }, lastSyncedAt: 99999,
+        }));
+        const b = await ledger.getLatestSyncLedger('account-b');
+        let wrongAccountRejected = false;
+        try { await ledger.saveSyncLedger(a, 'account-b'); } catch { wrongAccountRejected = true; }
+        await ledger.saveSyncLedger(b, 'account-b');
+        const archive = await new Promise((resolve, reject) => {
+          const open = indexedDB.open(ledger.LEDGER_KEY, 1);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const request = db.transaction('state').objectStore('state').get('legacy:v1');
+            request.onerror = () => { db.close(); reject(request.error); };
+            request.onsuccess = () => { db.close(); resolve(JSON.parse(request.result.raw)); };
+          };
+        });
+        const engine = await import('/src/lib/sync/syncEngine.js');
+        const firstSync = engine.checkFirstSyncCondition({
+          ledger: a, cloudNovels: [{ id: 'shared' }], localLibrary: [{ id: 'shared' }],
+        });
+        return { a, b: await ledger.getLatestSyncLedger('account-b'), archive, wrongAccountRejected,
+          requiresFirstSync: firstSync.bothHaveData };
+      });
+      assert.deepEqual(result.archive, legacy);
+      assert.ok(result.wrongAccountRejected);
+      assert.ok(result.requiresFirstSync);
+      assert.deepEqual(result.a.novels.shared, {
+        lastSyncedContentPath: 'account-a/shared.json.gz', lastPushedContentAt: 1234,
+        lastSyncedMetaAt: 2222, lastSyncedProgressAt: 3333,
+      });
+      assert.deepEqual(result.b.novels, {
+        other: { lastSyncedContentPath: 'account-b/other.json.gz', lastPulledContentAt: 2345 },
+      });
+      await fresh.reload();
+      await fresh.page.evaluate(async () => {
+        const { getLatestSyncLedger } = await import('/src/lib/sync/syncLedger.js');
+        const after = await getLatestSyncLedger('account-a');
+        if (after.novels.shared.lastSyncedMetaAt !== 2222) throw new Error('Migration was not idempotent');
+      });
+    } finally {
+      await fresh.close();
+    }
+  }, { chapters: chapters.slice(0, 3) });
+
+
+  await scenario('two tabs repeatedly serialize ledger patches through IndexedDB', async (_a, b) => {
+    const sibling = await b.page.context().newPage();
+    try {
+      await sibling.goto(origin + '/fixture');
+      for (let iteration = 0; iteration < 12; iteration++) {
+        const novelKey = 'race-' + iteration;
+        await Promise.all([b.page, sibling].map(page => page.evaluate(async currentUserId => {
+          const { getLatestSyncLedger } = await import('/src/lib/sync/syncLedger.js');
+          window.fixtureLedgerDraft = await getLatestSyncLedger(currentUserId);
+        }, userId)));
+        await Promise.all([b.page, sibling].map((page, index) => page.evaluate(async ({ novelKey, index, userId }) => {
+          const { saveSyncLedger } = await import('/src/lib/sync/syncLedger.js');
+          const draft = window.fixtureLedgerDraft;
+          draft.novels[novelKey] = index === 0 ?
+            { lastSyncedContentPath: 'fixture-version', lastPulledContentAt: 100 } : { lastSyncedMetaAt: 200 };
+          await saveSyncLedger(draft, userId);
+        }, { novelKey, index, userId })));
+        const saved = await b.page.evaluate(async ({ novelKey, userId }) => {
+          const { getLatestSyncLedger } = await import('/src/lib/sync/syncLedger.js');
+          return (await getLatestSyncLedger(userId)).novels[novelKey];
+        }, { novelKey, userId });
+        assert.deepEqual(saved, { lastSyncedContentPath: 'fixture-version', lastPulledContentAt: 100, lastSyncedMetaAt: 200 });
+      }
+    } finally {
+      await sibling.close();
+    }
+  }, { chapters: chapters.slice(0, 3) });
+
+  await scenario('ledger failure preserves edit and deletion evidence through reload and retry', async (_a, b) => {
+    const initial = chapters.slice(0, 3);
+    const base = storeVersion(initial);
+    await b.call('seed', { chapters: initial, base });
+    await b.call('edit', { chapter: { ...initial[0], content: 'Kept fixture edit', updatedAt: 9000 } });
+    await b.call('delete', { id: initial[1].id });
+    const pending = await b.call('local');
+    const failed = await b.call('ledger-failure');
+    assert.equal(failed.success, false);
+    assert.match(failed.error, /fixture ledger full/);
+    await b.reload();
+    const after = await b.call('local');
+    assert.deepEqual(after.dirty, pending.dirty);
+    assert.deepEqual(after.edits, pending.edits);
+    assert.deepEqual(after.deletions, pending.deletions);
+    assert.equal(after.base, base);
+    assert.equal(readCloud()[0].content, 'Kept fixture edit');
+    const retry = await b.call('merge');
+    assert.equal(retry.success, true, JSON.stringify(retry));
+    assert.deepEqual((await b.call('local')).chapters, readCloud());
+    assert.equal((await b.call('local')).dirty, null);
+  }, { chapters: chapters.slice(0, 3) });
+
+  await scenario('150 chapters, 85 differences: hidden scan, history, recovery preview and failed refresh', async (_a, b) => {
+    const original = chapters.slice(0, 150);
+    const cloud = original.map((chapter, index) => index === 0 ?
+      { ...chapter, content: 'M\u1EB9' } : index < 85 ? { ...chapter, content: 'CLOUD_PREVIEW_SECRET_' + index } : chapter);
+    const local = original.map((chapter, index) => index === 0 ? { ...chapter, content: 'Me\u0323' } : chapter);
+    storeVersion(cloud);
+    await b.call('seed', { chapters: local, hidden: true });
+    await b.page.setViewportSize({ width: 390, height: 844 });
+    const failedMerge = await b.call('merge');
+    assert.equal(failedMerge.novelDiagnostic.conflictCount, 85);
+    assert.equal(failedMerge.novelDiagnostic.baseStatus, 'missing_path');
+    await b.reload();
+    const before = await b.call('device-state');
+    const offset = trace.length;
+    await b.call('open-sync-page');
+    await b.page.getByText('Xung đột đã phát hiện · Chưa xác nhận đã giải quyết.').waitFor();
+    await b.page.getByRole('button', { name: 'Quét kiểm tra độ lệch' }).click();
+    await b.page.getByText('Lệch số chương 0 · Lệch nội dung dù cùng số chương 1').waitFor();
+    await b.page.getByText('P0 novel · Đang ẩn').waitFor();
+    await b.page.getByRole('button', { name: 'Xem chi tiết đồng bộ' }).click();
+    await b.page.getByText('Unicode NFC/NFD · 1 chương', { exact: true }).waitFor();
+    await b.page.getByRole('heading', { name: 'Nhóm khác biệt thân chương' }).waitFor();
+    if (process.env.NOVEL_DIAGNOSTIC_PREVIEW) {
+      await b.page.getByRole('heading', { name: 'P0 novel', exact: true })
+        .evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await b.page.screenshot({ path: process.env.NOVEL_DIAGNOSTIC_PREVIEW + '/sync-classification-p0.png' });
+    }
+    await b.page.getByText('Đối chiếu tệp lịch sử', { exact: true }).click();
+    const historical = gzipSync(JSON.stringify(original));
+    await b.page.getByLabel('Tệp lịch sử').setInputFiles({ name: 'fixture.json.gz', mimeType: 'application/gzip', buffer: historical });
+    await b.page.getByLabel('SHA-256 trong manifest').fill('0'.repeat(64));
+    await b.page.getByRole('button', { name: 'Đối chiếu lịch sử' }).click();
+    await b.page.getByText('SHA-256 của tệp lịch sử không khớp manifest.').waitFor();
+    // Reopen the input with the correct hash and verify only evidence is added.
+    await b.page.getByLabel('Tệp lịch sử').setInputFiles({ name: 'fixture.json.gz', mimeType: 'application/gzip', buffer: historical });
+    await b.page.getByLabel('SHA-256 trong manifest').fill(createHash('sha256').update(historical).digest('hex'));
+    await b.page.getByRole('button', { name: 'Đối chiếu lịch sử' }).click();
+    await b.page.getByText(/Đã đối chiếu bản lịch sử/).waitFor();
+    await b.page.getByLabel('Phương án cho nhóm Văn bản còn khác sau đối chiếu định dạng').selectOption('cloud');
+    await b.page.getByRole('button', { name: 'Xem trước phương án phục hồi' }).click();
+    await b.page.getByText('Chỉ xem trước · 84 chương dự kiến thay đổi · 66 chương giữ nguyên.').waitFor();
+    if (process.env.NOVEL_DIAGNOSTIC_PREVIEW) {
+      await b.page.getByRole('heading', { name: 'Xem trước phương án phục hồi' })
+        .evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await b.page.screenshot({ path: process.env.NOVEL_DIAGNOSTIC_PREVIEW + '/sync-recovery-p0.png' });
+    }
+    const download = b.page.waitForEvent('download');
+    await b.page.getByRole('button', { name: 'Xuất báo cáo JSON' }).click();
+    const report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+    assert.equal(report.conflictCount, 85);
+    assert.equal(report.baseStatus, 'missing_path');
+    assert.equal(report.comparison.history.status, 'checksum_verified_origin_unverified');
+    assert.equal(report.comparison.chapters.length, 150);
+    assert.doesNotMatch(JSON.stringify(report), /CLOUD_PREVIEW_SECRET|Original text|p0-fixture-key/);
+    assert.deepEqual(await b.call('device-state'), before);
+    assert.deepEqual((await b.call('local')).chapters, local);
+    assert.deepEqual(readCloud(), cloud);
+    assert.ok(trace.slice(offset).every(event => ['download', 'metadata read'].includes(event[1])));
+    metadataError = 'list';
+    await b.page.getByRole('button', { name: 'Quét kiểm tra độ lệch' }).click();
+    await b.page.getByText('Bỏ qua 0 · Chưa kiểm tra được 1').waitFor();
+    await b.page.getByText('Xung đột đã phát hiện · Chưa xác nhận đã giải quyết.').waitFor();
+    assert.equal(await b.page.getByText('Lệch số chương 0 · Lệch nội dung dù cùng số chương 1').count(), 0);
+  }, { chapters: chapters.slice(0, 150) });
+
 } finally {
   await browser?.close();
   await vite.close();

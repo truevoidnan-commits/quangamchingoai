@@ -6,7 +6,8 @@
 import { isProductionHost } from './envProtection.js';
 import { supabase } from '../supabaseClient.js';
 import {
-  getSyncLedger,
+  getLatestSyncLedger,
+  needsLedgerAccountConfirmation,
   saveSyncLedger,
   getDirtyNovels,
   clearNovelDirty,
@@ -257,17 +258,25 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
   if (!session?.user) return { skipped: true };
 
   const userId = session.user.id;
+  let ledger;
+  try {
+    ledger = await getLatestSyncLedger(userId);
+  } catch {
+    return { skipped: true, reason: 'ledger_unavailable' };
+  }
+  if (needsLedgerAccountConfirmation(ledger)) return { skipped: true, reason: 'first_sync' };
   // 0. Nếu đang có pending request dở dang -> Ưu tiên hòa giải trước, không tự động kéo đè
   if (getPendingCultivationRequest()) {
     const recRes = await reconcilePendingCultivationRequest(client, userId);
     if (!recRes.reconciled || recRes.conflict) {
       return { skipped: true, reason: 'pending_request_unreconciled' };
     }
+    ledger = await getLatestSyncLedger(userId);
   }
 
   // 0.1 Nếu có conflict chưa giải quyết -> Không kéo đè
   const existingConflict = getCultivationConflictState();
-  if (existingConflict || getSyncLedger()?.cultivation?.conflictPending) {
+  if (existingConflict || ledger?.cultivation?.conflictPending) {
     return { skipped: true, reason: 'cultivation_conflict_pending' };
   }
 
@@ -288,7 +297,6 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
 
     const { data: cloudCult, error } = res || {};
     if (error || !cloudCult || getActiveProfile() !== 'real') return { skipped: true };
-    const ledger = getSyncLedger();
     if (getPendingCultivationRequest() || getCultivationConflictState() || ledger.cultivation?.conflictPending) {
       return { skipped: true, reason: 'cultivation_update_pending' };
     }
@@ -351,7 +359,7 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
         lastCloudUpdatedAt: cloudCult.updated_at || Date.now(),
         conflictPending: false,
       };
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
 
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
         window.dispatchEvent(new CustomEvent('cultivation_updated', { detail: cloudState }));
@@ -442,7 +450,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
   let ledger = null;
 
   try {
-    ledger = getSyncLedger();
+    ledger = await getLatestSyncLedger(userId);
     const dirty = getDirtyNovels();
     const tombstones = getTombstones();
     const localLibrary = getLibrary({ includeHidden: true });
@@ -643,21 +651,11 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         attentionReason = 'cultivation_conflict';
         skipCultivation = true;
         logSyncEvent({ level: 'warn', src: syncSource, evt: 'cultivation_conflict' });
-        const freshLedger = getSyncLedger();
-        ledger = {
-          ...freshLedger,
-          novels: { ...(freshLedger.novels || {}), ...(ledger.novels || {}) },
-          cultivation: { ...(freshLedger.cultivation || {}), conflictPending: true },
-        };
+        ledger.cultivation.conflictPending = true;
+        await saveSyncLedger(ledger, userId);
       } else if (recRes.committed) {
         // Hòa giải thành công!
-        // 1. Nạp lại ledger mới nhất từ getSyncLedger() để không bị ledger cũ ghi đè
-        const freshLedger = getSyncLedger();
-        ledger = {
-          ...freshLedger,
-          novels: { ...(freshLedger.novels || {}), ...(ledger.novels || {}) },
-          cultivation: freshLedger.cultivation ? { ...freshLedger.cultivation } : ledger.cultivation,
-        };
+        await saveSyncLedger(ledger, userId);
 
         // 2. Đọc lại Cloud cultivation mới nhất từ Supabase vì revision trên Cloud vừa tăng
         // NGUYÊN TẮC FAIL-CLOSED:
@@ -874,7 +872,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     }
 
     // LƯU SỔ ĐỒNG BỘ NGAY SAU GIAI ĐOẠN NHẸ để không mất kết quả nếu giai đoạn nặng sau đó lỗi
-    saveSyncLedger(ledger);
+    await saveSyncLedger(ledger, userId);
     logSyncEvent({
       level: 'info',
       src: syncSource,
@@ -994,7 +992,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
           refreshSyncLock();
           cloudLibraryModified = true;
           newlyPulledNovels.push(task.novelId);
-          saveSyncLedger(ledger);
+          await saveSyncLedger(ledger, userId);
           logSyncEvent({
             level: 'info',
             src: syncSource,
@@ -1107,7 +1105,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     // nhưng lưu những gì đã thật sự thành công để lần sau không bị xung đột giả
     if (errors.length > 0) {
       if (ledger) {
-        saveSyncLedger(ledger);
+        await saveSyncLedger(ledger, userId);
       }
       recordBackoffFailure();
       recordSyncFailure(errors);
@@ -1129,7 +1127,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
 
     // Ghi nhận hoàn tất vào ledger và reset backoff
     ledger.lastSyncedAt = Date.now();
-    saveSyncLedger(ledger);
+    await saveSyncLedger(ledger, userId);
     resetBackoff();
     recordSyncSuccess();
 
@@ -1173,7 +1171,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
   } catch (err) {
     if (ledger) {
       try {
-        saveSyncLedger(ledger);
+        await saveSyncLedger(ledger, userId);
       } catch {}
     }
     recordBackoffFailure();
@@ -1239,7 +1237,8 @@ export async function quickPushLibraryMetadata(customSupabase = null) {
     if (!session?.user) return;
     const userId = session.user.id;
 
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
+    if (needsLedgerAccountConfirmation(ledger)) return false;
     const library = getLibrary({ includeHidden: true });
     let pushedLibrary = false;
     for (const item of library) {
@@ -1269,7 +1268,7 @@ export async function quickPushLibraryMetadata(customSupabase = null) {
           if (!ledger.novels) ledger.novels = {};
           if (!ledger.novels[item.id]) ledger.novels[item.id] = {};
           ledger.novels[item.id].lastSyncedMetaAt = item.updatedAt;
-          saveSyncLedger(ledger);
+          await saveSyncLedger(ledger, userId);
           pushedLibrary = true;
         }
       }
@@ -1304,7 +1303,8 @@ export async function quickSyncCloudMetadata(customSupabase = null) {
     if (error || !cloudNovels) return false;
 
     let changed = false;
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
+    if (needsLedgerAccountConfirmation(ledger)) return false;
     const localLibrary = getLibrary({ includeHidden: true });
     const localMap = new Map(localLibrary.map((n) => [n.id, n]));
 
@@ -1326,7 +1326,7 @@ export async function quickSyncCloudMetadata(customSupabase = null) {
     }
 
     if (changed) {
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
         try {
           window.dispatchEvent(new CustomEvent('tcl_library_updated'));
@@ -1470,15 +1470,11 @@ export async function quickPushProgressAndCultivation(customSupabase = null) {
   if (!client?.auth) return { skipped: true, reason: 'no_client' };
 
   try {
-    let userId = _cachedUserId;
-    if (!userId) {
-      const { data: { session } } = await client.auth.getSession();
-      if (!session?.user) return { skipped: true, reason: 'not_logged_in' };
-      userId = session.user.id;
-      _cachedUserId = userId;
-    }
+    const { data: { session } } = await client.auth.getSession();
+    const userId = session?.user?.id;
+    if (!userId) return { skipped: true, reason: 'not_logged_in' };
 
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
     const localState = getCultivationState();
     const localRev = typeof localState?._rev === 'number' ? localState._rev : 0;
     const lastSyncedRev = ledger.cultivation?.lastSyncedRev || 0;
@@ -1533,22 +1529,20 @@ export async function flushReadingProgress(customSupabase = null) {
   const client = customSupabase || supabase;
   if (!client?.auth) return { flushed: 0, reason: 'no_client' };
 
-  let userId = _cachedUserId;
-  if (!userId) {
-    try {
-      const { data: { session } } = await client.auth.getSession();
-      if (!session?.user?.id) return { flushed: 0, reason: 'not_logged_in' };
-      userId = session.user.id;
-      _cachedUserId = userId;
-    } catch {
-      return { flushed: 0, reason: 'not_logged_in' };
-    }
+  let userId;
+  try {
+    const { data: { session } } = await client.auth.getSession();
+    userId = session?.user?.id;
+    if (!userId) return { flushed: 0, reason: 'not_logged_in' };
+  } catch {
+    return { flushed: 0, reason: 'not_logged_in' };
   }
 
   try {
     const library = getLibrary({ includeHidden: true });
     const tombstones = getTombstones();
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
+    if (needsLedgerAccountConfirmation(ledger)) return { flushed: 0, reason: 'first_sync' };
     let pushedCount = 0;
 
     for (const item of library) {
@@ -1596,7 +1590,7 @@ export async function flushReadingProgress(customSupabase = null) {
     }
 
     if (pushedCount > 0) {
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       notifyOtherDevices(['progress']);
       logSyncEvent({
         level: 'info',

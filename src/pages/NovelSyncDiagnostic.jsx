@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { downloadOrShareBackupFile } from '../lib/backup/backupEngine.js';
-import { inspectNovelSync } from '../lib/sync/syncEngine.js';
+import { inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
+import { previewNovelRecovery } from '../lib/sync/novelSyncDiagnostics.js';
 import styles from './SyncPage.module.css';
 
 const labels = {
@@ -42,21 +43,131 @@ function ChapterSide({ name, chapter, deleted }) {
   );
 }
 
+
+const groups = {
+  identical: 'Thân chương trùng khớp', unicode_nfc: 'Unicode NFC/NFD', bom: 'BOM ở đầu',
+  invisible: 'Ký tự vô hình', edge_spaces: 'Khoảng trắng đầu hoặc cuối dòng',
+  internal_spaces: 'Khoảng trắng bên trong', blank_lines: 'Dòng trống',
+  lone_cr: 'Ký tự CR đơn', line_endings: 'Khác kiểu xuống dòng CRLF/LF',
+  mixed_format: 'Kết hợp nhiều khác biệt định dạng', text: 'Văn bản còn khác sau đối chiếu định dạng',
+  local_only: 'Chỉ có trên máy', cloud_only: 'Chỉ có trên Cloud', historical_only: 'Chỉ có trong bản lịch sử',
+  delete_conflict: 'Xung đột dấu xóa chương', tombstone: 'Có dấu xóa chương',
+};
+
+function ComparisonPreview({ comparison }) {
+  const [decisions, setDecisions] = useState({});
+  const [showPreview, setShowPreview] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState('all');
+  const plan = previewNovelRecovery(comparison.chapters, decisions);
+  const changes = plan.filter(chapter => chapter.change);
+  const groupRows = selectedGroup === 'all' ? comparison.chapters.filter(chapter => chapter.group !== 'identical' || chapter.conflict) :
+    comparison.chapters.filter(chapter => chapter.group === selectedGroup);
+  return (
+    <>
+      <h4>Nhóm khác biệt thân chương</h4>
+      <p>Phân loại chỉ để đối chiếu. Bản lịch sử có SHA-256 khớp vẫn cần bằng chứng nguồn gốc riêng.</p>
+      {comparison.history && <p>Đã đối chiếu bản lịch sử · SHA-256 <code style={{ overflowWrap: 'anywhere' }}>{comparison.history.sha256}</code></p>}
+      <ul className={styles.novelDiagnosticChapters}>
+        {Object.entries(comparison.groups).map(([group, count]) => {
+          const members = comparison.chapters.filter(chapter => chapter.group === group);
+          const selectable = members.some(chapter => chapter.choiceAllowed);
+          const proposed = members.filter(chapter => chapter.suggested !== 'keep').length;
+          return (
+            <li key={group}>
+              <div>{groups[group]} · {count} chương{proposed ? ' · ' + proposed + ' có đề xuất' : ''}</div>
+              {(selectable || proposed > 0) && <label>
+                Phương án cho nhóm {groups[group]}{' '}
+                <select aria-label={'Phương án cho nhóm ' + groups[group]} value={decisions[group] ?? 'keep'}
+                  onChange={event => setDecisions({ ...decisions, [group]: event.target.value })}>
+                  <option value="keep">Giữ các bản hiện có</option>
+                  {proposed > 0 && <option value="suggested">Dùng đề xuất đã xác minh</option>}
+                  {selectable && <option value="local">Ưu tiên Local</option>}
+                  {selectable && <option value="cloud">Ưu tiên Cloud</option>}
+                </select>
+              </label>}
+            </li>
+          );
+        })}
+      </ul>
+      <button type="button" className={styles.btnLogAction} onClick={() => setShowPreview(!showPreview)}>
+        {showPreview ? 'Thu gọn phương án' : 'Xem trước phương án phục hồi'}
+      </button>
+      {showPreview && <section>
+        <h4>Xem trước phương án phục hồi</h4>
+        <p>Chỉ xem trước · {changes.length} chương dự kiến thay đổi · {plan.length - changes.length} chương giữ nguyên.</p>
+        {changes.length > 0 && <ul>{changes.map(chapter => <li key={chapter.id}>
+          {chapter.title || chapter.id} ({chapter.id}) · dùng bản {chapter.side === 'local' ? 'Local' : 'Cloud'}
+          {' → '}{chapter.change === 'local' ? 'Local' : 'Cloud'}
+        </li>)}</ul>}
+        <details><summary>Chương giữ nguyên ({plan.length - changes.length})</summary>
+          <ul>{plan.filter(chapter => !chapter.change).map(chapter => <li key={chapter.id}>
+            {chapter.title || chapter.id} ({chapter.id})
+          </li>)}</ul>
+        </details>
+      </section>}
+      <details><summary>Chi tiết đối chiếu từng chương</summary>
+      <label>
+        Xem chi tiết theo nhóm{' '}
+        <select value={selectedGroup} onChange={event => setSelectedGroup(event.target.value)}>
+          <option value="all">Chương có khác biệt hoặc xung đột</option>
+          {Object.keys(comparison.groups).map(group => <option key={group} value={group}>{groups[group]}</option>)}
+        </select>
+      </label>
+      <ul className={styles.novelDiagnosticChapters}>
+        {groupRows.map(chapter => <li key={chapter.id}>
+          <details>
+            <summary>{chapter.title || chapter.id} · {groups[chapter.group]}</summary>
+            <p>Chapter ID {chapter.id} · {label(chapter.baseStatus)}</p>
+            <p>Local {chapter.local?.characters ?? 'vắng'} · Cloud {chapter.cloud?.characters ?? 'vắng'}
+              {chapter.lengthDelta !== null && ' · Chênh Cloud − Local ' + chapter.lengthDelta + ' ký tự'}</p>
+            {chapter.differingSpan && <p>Vùng khác sau khi bỏ đầu và cuối trùng nhau · Local {chapter.differingSpan.local} · Cloud {chapter.differingSpan.cloud} ký tự</p>}
+            {chapter.matches.length > 0 && <p>Phép thử trùng khớp riêng · {chapter.matches.map(key => groups[key]).join(', ')}</p>}
+            {['local', 'cloud', 'historical'].map(side => chapter[side] &&
+              <p key={side}>{({ local: 'Local', cloud: 'Cloud', historical: 'Lịch sử' })[side]} · <code style={{ overflowWrap: 'anywhere' }}>{chapter[side].hash}</code></p>)}
+            {chapter.historicalMatches && <p>Bản lịch sử {chapter.historicalMatches.local ? 'trùng Local' : 'khác Local'}
+              {' · '}{chapter.historicalMatches.cloud ? 'trùng Cloud' : 'khác Cloud'}</p>}
+          </details>
+        </li>)}
+      </ul>
+      </details>
+    </>
+  );
+}
+
 export default function NovelSyncDiagnostic({ client, userId, novelId, title, report: previousReport }) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(null);
   const [exportError, setExportError] = useState(false);
-  const active = previousReport || report;
+  const [loading, setLoading] = useState(false);
+  const [archive, setArchive] = useState(null);
+  const [checksum, setChecksum] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const active = report ?? previousReport;
+
+  async function inspect(historyFile = null) {
+    setLoading(true);
+    setHistoryError('');
+    try {
+      const history = historyFile ? await readNovelDiagnosticHistory(historyFile, checksum, novelId) : null;
+      setReport(await inspectNovelSync(client, userId, novelId, title, { compareBodies: true, history }));
+    } catch (error) {
+      setHistoryError(error.message || 'Không đọc được tệp lịch sử.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function toggle() {
     if (open) {
       setOpen(false);
       setReport(null);
       setExportError(false);
+      setArchive(null);
+      setChecksum('');
       return;
     }
     setOpen(true);
-    if (!previousReport) setReport(await inspectNovelSync(client, userId, novelId, title));
+    await inspect();
   }
 
   async function exportReport() {
@@ -76,10 +187,10 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
   return (
     <div className={styles.novelDiagnostic}>
       <button type="button" aria-expanded={open} className={styles.btnLogAction}
-        disabled={open && !active} onClick={toggle}>
+        disabled={loading} onClick={toggle}>
         {open ? 'Thu gọn chi tiết' : 'Xem chi tiết đồng bộ'}
       </button>
-      {open && (!active ? <p role="status">Đang đọc dữ liệu chẩn đoán…</p> : (
+      {open && (loading || !active ? <p role="status">Đang đọc dữ liệu chẩn đoán…</p> : (
         <div className={styles.novelDiagnosticBody}>
           <h3>{active.title}</h3>
           <dl className={styles.novelDiagnosticGrid}>
@@ -94,7 +205,9 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
                 : 'Giữ nguyên nội dung local và bản Cloud đang công bố.'}</dd></div>
           </dl>
           {active.issue && <p role="status">{label(active.issue)}</p>}
-          {active.chapters.length > 0 && <ol className={styles.novelDiagnosticChapters}>
+          {active.chapters.length > 0 && <details open={active.chapters.length <= 16}>
+            <summary>Chi tiết xung đột ({active.chapters.length})</summary>
+            <ol className={styles.novelDiagnosticChapters}>
             {active.chapters.map(chapter => (
               <li key={chapter.id}>
                 <strong>{label(chapter.reason)}</strong>
@@ -105,7 +218,20 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
                 </dl>
               </li>
             ))}
-          </ol>}
+            </ol>
+          </details>}
+          {active.comparison && <>
+            <details open={Boolean(archive) || undefined}>
+              <summary>Đối chiếu tệp lịch sử</summary>
+              <p>Chọn object của truyện và nhập SHA-256 trong manifest đã xác minh. Tệp chỉ được đọc trên thiết bị.</p>
+              <label>Tệp lịch sử <input type="file" accept=".gz,.zip" onChange={event => setArchive(event.target.files?.[0] ?? null)} /></label>
+              <label>SHA-256 trong manifest <input value={checksum} onChange={event => setChecksum(event.target.value)} /></label>
+              <button type="button" className={styles.btnLogAction} disabled={!archive || !checksum.trim()}
+                onClick={() => inspect(archive)}>Đối chiếu lịch sử</button>
+            </details>
+            <ComparisonPreview key={active.observedAt} comparison={active.comparison} />
+          </>}
+          {historyError && <p role="alert">{historyError}</p>}
           <button type="button" className={styles.btnLogAction} onClick={exportReport}>Xuất báo cáo JSON</button>
           {exportError && <p role="alert">Chưa xuất được tệp JSON. Hãy thử lại.</p>}
         </div>
