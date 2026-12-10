@@ -63,12 +63,6 @@ export const MAX_ABSORBED_LAMPS = 5;
 export const EXP_FOR_LINH_TANG_BREAKTHROUGH = 100000;
 const MIN_LINH_TANG_READING_EXP = 300;
 const MAX_LINH_TANG_READING_EXP = 400;
-const LINH_TANG_PHOI_DROP_RATE = 0.001;
-const THIEN_DAO_PHOI_CAP = 5;
-const THIEN_DAO_PHOI_OVERFLOW_EXP = 1000;
-export const EXP_PER_THIEN_DAO = 50000;          // 50.000 EXP để ngưng tụ/ủ 1 Thiên Đạo
-export const EXP_PER_DI_TIEN_LUU = 50000;        // 50.000 EXP để dệt Hồn Ti mở Thần Linh Thái
-export const THIEN_MENH_PER_THAN_TANG = 10000;   // 10.000 Thiên Mệnh để nạp Thần Huyết Nhục chuyển sang Thần Tàng
 export const HOA_LO_SPEED_BONUS = 0.20;          // +20% tốc độ hấp thu EXP ngưng tụ Thiên Đạo khi ghép Hỏa Lò
 export const MAX_LINH_TANG_SLOTS = 5;            // Tối đa 5 Tòa Tàng Môn
 
@@ -485,7 +479,7 @@ export const SUPPRESSING_ARTIFACTS = [
   linhTangBreakthroughExp: 0,
   linhTangs: [],                 // Danh sách 5 Tòa Bí Tàng / Thần Tàng
   assignedHuyenLo: {},          // Ghép cặp Mệnh Đăng (Hỏa Lò) 1-1 với Tòa { [tangIndex]: lampId }
-  inventoryThienDaoPhoi: 0,     // Số lượng Thiên Đạo Phôi trong túi trữ vật (kỳ ngộ khi đọc truyện)
+  inventoryThienDaoPhoi: 0,     // Legacy inventory retained for existing profiles
   targetLinhTangIndex: 1,       // Tòa đang ưu tiên nhận EXP Dưỡng Đạo khi đọc truyện
 
   // Lịch sử tu tiên
@@ -992,6 +986,49 @@ export function normalizeCultivationDisplayNames(state) {
   return state;
 }
 
+const LINH_TANG_COSTS = [
+  { maxExp: 100000, maxDiTienLuuExp: 150000, maxThanHuyetNhuc: 20000 },
+  { maxExp: 150000, maxDiTienLuuExp: 225000, maxThanHuyetNhuc: 30000 },
+  { maxExp: 225000, maxDiTienLuuExp: 337500, maxThanHuyetNhuc: 45000 },
+  { maxExp: 337500, maxDiTienLuuExp: 506250, maxThanHuyetNhuc: 60000 },
+  { maxExp: 500000, maxDiTienLuuExp: 750000, maxThanHuyetNhuc: 80000 },
+];
+
+export function getLinhTangCosts(slot) {
+  return LINH_TANG_COSTS[slot - 1];
+}
+
+function canTrainLinhTangSoul(gate) {
+  return Boolean(getLinhTangCosts(gate.id)) && gate.isInitialized && gate.isGateOpen
+    && gate.type === 'than_tang' && !gate.isThanLinhThai;
+}
+
+export function getLinhTangReadingTarget(state) {
+  const gates = state.linhTangs || [];
+  const soul = gates.find(gate => gate.isNurturingDiTienLuu && canTrainLinhTangSoul(gate));
+  if (soul) return { mode: 'soul', gate: soul };
+  const eligible = gates.filter(gate => getLinhTangCosts(gate.id) && gate.isInitialized && !gate.isGateOpen
+    && (gate.id === 1 || gates.some(previous => previous.id === gate.id - 1 && previous.isGateOpen)));
+  const gate = eligible.find(item => item.id === state.targetLinhTangIndex) || eligible[0];
+  return gate ? { mode: 'training', gate } : null;
+}
+
+// Apply the current caps on read or save, including snapshots received from an older client.
+function normalizeLinhTangGates(state) {
+  if (state.realm !== 'linh_tang' || !Array.isArray(state.linhTangs)) return;
+  const soul = state.linhTangs.find(gate => gate.isNurturingDiTienLuu && canTrainLinhTangSoul(gate));
+  state.linhTangs = state.linhTangs.map(gate => {
+    const costs = getLinhTangCosts(gate.id);
+    if (!costs) return gate;
+    const current = { ...gate, ...costs };
+    if (gate.isGateOpen || gate.hasThienDao) current.exp = costs.maxExp;
+    if (gate.isThanLinhThai) current.diTienLuuExp = costs.maxDiTienLuuExp;
+    if (gate.type === 'than_tang') current.thanHuyetNhuc = costs.maxThanHuyetNhuc;
+    if (gate.isNurturingDiTienLuu && gate !== soul) current.isNurturingDiTienLuu = false;
+    return current;
+  });
+}
+
 function resetLinhTangProgress(state) {
   state.linhTangs = [];
   state.assignedHuyenLo = {};
@@ -1039,8 +1076,9 @@ export function getCultivationState(profile = getActiveProfile()) {
         const updatedTangs = [];
         for (let i = 0; i < 5; i++) {
           const slotId = i + 1;
+          const costs = getLinhTangCosts(slotId);
           const existing = existingMap.get(slotId);
-          const da = top5DaoAnhs[i];
+          const da = state.daoAnhs.find(item => item.id === existing?.sourceDaoAnhId) || top5DaoAnhs[i];
           const originName = getLinhTangNameFromDaoAnh(da, i);
 
           if (existing?.isInitialized === false || (!existing && Array.isArray(parsed.linhTangs))) {
@@ -1056,26 +1094,25 @@ export function getCultivationState(profile = getActiveProfile()) {
               ? existing.name.replace(/[\[\]]/g, '').trim() 
               : `${originName} Bí Tàng`;
             updatedTangs.push({
+              ...existing,
+              ...costs,
               id: slotId,
               name: safeName,
               originName: (existing?.originName || originName).replace(/[\[\]]/g, '').trim(),
-              sourceDaoAnhId: da?.id || null,
+              sourceDaoAnhId: existing?.sourceDaoAnhId ?? da?.id ?? null,
               sourceDaoAnhName: da?.name || `${originName} Đạo Anh`,
-              sourceLampId: da?.lampId || null,
-              sourceArtifactId: da?.artifactId || null,
+              sourceLampId: existing?.sourceLampId ?? da?.lampId ?? null,
+              sourceArtifactId: existing?.sourceArtifactId ?? da?.artifactId ?? null,
               lampId: existing?.lampId || da?.lampId || null,
               artifactId: existing?.artifactId || da?.artifactId || null,
               artId: existing?.artId || da?.lampId || da?.artifactId || null,
               type: existing?.type || 'bi_tang',
-              exp: existing ? existing.exp : (isThienDaoSlot ? EXP_PER_THIEN_DAO : 0),
-              maxExp: existing?.maxExp || EXP_PER_THIEN_DAO,
+              exp: existing ? existing.exp : (isThienDaoSlot ? costs.maxExp : 0),
               hasThienDao: existing ? existing.hasThienDao : isThienDaoSlot,
               thienDaoName: existing?.thienDaoName || (isThienDaoSlot ? 'Chí Tôn Thiên Đạo' : `${originName} Thiên Đạo`),
               isGateOpen: existing ? existing.isGateOpen : isThienDaoSlot,
               thanHuyetNhuc: existing?.thanHuyetNhuc || 0,
-              maxThanHuyetNhuc: existing?.maxThanHuyetNhuc || THIEN_MENH_PER_THAN_TANG,
               diTienLuuExp: existing?.diTienLuuExp || 0,
-              maxDiTienLuuExp: existing?.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU,
               isNurturingDiTienLuu: existing?.isNurturingDiTienLuu || false,
               isThanLinhThai: existing?.isThanLinhThai || false,
               assignedLampId: existing?.assignedLampId || null,
@@ -1086,6 +1123,8 @@ export function getCultivationState(profile = getActiveProfile()) {
         state.linhTangs = updatedTangs;
       }
     }
+
+    normalizeLinhTangGates(state);
 
     // Khởi tạo và đồng bộ chuẩn xác tầng Ngưng Khí Thể & Pháp theo EXP
     if (state.ngungKhiTheExp === undefined) {
@@ -1274,6 +1313,7 @@ export function getCultivationState(profile = getActiveProfile()) {
 export function saveCultivationState(state) {
   try {
     discardSuspendedLinhTang(state);
+    normalizeLinhTangGates(state);
     const currentSeq = typeof state._seq === 'number' && !isNaN(state._seq)
       ? state._seq
       : (typeof state._rev === 'number' && !isNaN(state._rev) ? state._rev : 0);
@@ -1288,41 +1328,6 @@ export function saveCultivationState(state) {
   } catch (err) {
     return false;
   }
-}
-
-// The receipt is part of the same snapshot as the inventory debit and EXP credit.
-export function normalizeLegacyThienDaoPhoi() {
-  const profile = getActiveProfile();
-  let state;
-  try {
-    state = JSON.parse(localStorage.getItem(getCultivationKey('state', profile)));
-  } catch {
-    return null;
-  }
-  const inventory = state?.inventoryThienDaoPhoi;
-  if (state?.thienDaoPhoiLegacyConversion || !Number.isSafeInteger(inventory) || inventory <= THIEN_DAO_PHOI_CAP) {
-    return null;
-  }
-
-  const convertedCount = inventory - THIEN_DAO_PHOI_CAP;
-  const convertedExp = convertedCount * THIEN_DAO_PHOI_OVERFLOW_EXP;
-  const totalExp = (state.totalExp || 0) + convertedExp;
-  if (!Number.isSafeInteger(totalExp)) return null;
-
-  state.inventoryThienDaoPhoi = THIEN_DAO_PHOI_CAP;
-  state.totalExp = totalExp;
-  state.thienDaoPhoiLegacyConversion = {
-    id: nanoid(24),
-    localSeq: (Number.isFinite(state._seq) ? state._seq : (state._rev || 0)) + 1,
-    convertedExp,
-  };
-  state.logs = [{
-    text: `[THIÊN ĐẠO HÓA LINH] Quy đổi ${convertedCount.toLocaleString('vi-VN')} Thiên Đạo Phôi tồn kho thành ${convertedExp.toLocaleString('vi-VN')} tổng Tu Vi.`,
-    time: Date.now(),
-  }, ...(Array.isArray(state.logs) ? state.logs : [])];
-
-  if (!saveCultivationState(state)) return null;
-  return { profile, convertedCount, convertedExp, cap: THIEN_DAO_PHOI_CAP };
 }
 
 export function clearUnreadDrops() {
@@ -1561,7 +1566,7 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
   let breakthrough = null;
   let gainedThienMenh = 0;
 
-  // Ở GIẢ ANH, NGUYÊN ANH VÀ LINH TÀNG: Mệnh Đăng & Vật Trấn Cung NGỪNG RƠI, thay bằng THIÊN MỆNH & THIÊN ĐẠO PHÔI
+  // Ở GIẢ ANH, NGUYÊN ANH VÀ LINH TÀNG: Mệnh Đăng & Vật Trấn Cung NGỪNG RƠI, thay bằng THIÊN MỆNH
   const isHighRealm = state.realm === 'gia_anh' || state.realm === 'nguyen_anh' || isLinhTang;
 
   if (isHighRealm) {
@@ -1577,70 +1582,37 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
     }
     state.totalThienMenh = (state.totalThienMenh || 0) + gainedThienMenh;
 
-    let thienDaoEncounter = null;
-    if (isLinhTang && Math.random() < LINH_TANG_PHOI_DROP_RATE) {
-      const inventory = state.inventoryThienDaoPhoi || 0;
-      if (inventory < THIEN_DAO_PHOI_CAP) {
-        state.inventoryThienDaoPhoi = inventory + 1;
-        thienDaoEncounter = { inventory: state.inventoryThienDaoPhoi, cap: THIEN_DAO_PHOI_CAP };
-        state.logs.unshift({
-          text: `[KỲ NGỘ THIÊN ĐẠO] Thiên Đạo Phôi +1 · Túi trữ vật: ${state.inventoryThienDaoPhoi}/${THIEN_DAO_PHOI_CAP}`,
-          time: Date.now(),
-        });
-      } else {
-        // Quy đổi riêng kỳ ngộ vừa phát sinh, tách khỏi chuẩn hóa tồn kho cũ.
-        state.totalExp = (state.totalExp || 0) + THIEN_DAO_PHOI_OVERFLOW_EXP;
-        thienDaoEncounter = { convertedExp: THIEN_DAO_PHOI_OVERFLOW_EXP, cap: THIEN_DAO_PHOI_CAP };
-        state.logs.unshift({
-          text: '[THIÊN ĐẠO HÓA LINH] Thiên Đạo Phôi vừa nhận quy đổi thành 1.000 Tu Vi.',
-          time: Date.now(),
-        });
-      }
-    }
-
-    // 3. Nếu đang ở Linh Tàng Kỳ: Phân bổ Tu Vi đọc truyện vào Dưỡng Đạo hoặc Dị Tiên Lưu
-    if (isLinhTang && state.linhTangs?.length) {
-      // A. Ưu tiên Thần Tàng đang bật Dị Tiên Lưu chưa đầy
-      const diTienLuuTarget = state.linhTangs.find(t => t.type === 'than_tang' && t.isNurturingDiTienLuu && !t.isThanLinhThai);
-      if (diTienLuuTarget) {
-        diTienLuuTarget.diTienLuuExp = Math.min(diTienLuuTarget.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU, (diTienLuuTarget.diTienLuuExp || 0) + gainedExp);
-        if (diTienLuuTarget.diTienLuuExp >= (diTienLuuTarget.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU)) {
-          diTienLuuTarget.isThanLinhThai = true;
-          diTienLuuTarget.isNurturingDiTienLuu = false;
-          const totalForms = state.linhTangs.filter(t => t.isThanLinhThai).length;
+    if (isLinhTang) {
+      const target = getLinhTangReadingTarget(state);
+      if (target?.mode === 'soul') {
+        const gate = target.gate;
+        gate.diTienLuuExp = Math.min(gate.maxDiTienLuuExp, (gate.diTienLuuExp || 0) + gainedExp);
+        if (gate.diTienLuuExp === gate.maxDiTienLuuExp) {
+          gate.isThanLinhThai = true;
+          gate.isNurturingDiTienLuu = false;
+          const totalForms = state.linhTangs.filter(item => item.isThanLinhThai).length;
           state.logs.unshift({
-            text: `[DỊ TIÊN LƯU ĐẠI THÀNH] [${diTienLuuTarget.name}] dệt xong Hồn Ti, giải phóng THẦN LINH THÁI (Tầng thứ ${totalForms})!`,
-            time: Date.now()
+            text: `[DỊ TIÊN LƯU ĐẠI THÀNH] [${gate.name}] dệt xong Hồn Ti, giải phóng THẦN LINH THÁI (Tầng thứ ${totalForms})!`,
+            time: Date.now(),
           });
         }
-      } else {
-        // B. Rót vào Tòa đang ủ Thiên Đạo (chưa mở cổng)
-        let targetTang = state.linhTangs.find(t => t.id === state.targetLinhTangIndex && t.isInitialized && !t.isGateOpen);
-        if (!targetTang) {
-          targetTang = state.linhTangs.find(t => t.isInitialized && !t.isGateOpen);
-        }
-        if (targetTang) {
-          const hasHuyenLo = Boolean(state.assignedHuyenLo?.[targetTang.id]);
-          const mult = hasHuyenLo ? (1 + HOA_LO_SPEED_BONUS) : 1.0;
-          const effectiveExp = Math.round(gainedExp * mult);
-          targetTang.exp = Math.min(targetTang.maxExp || EXP_PER_THIEN_DAO, (targetTang.exp || 0) + effectiveExp);
-          if (targetTang.exp >= (targetTang.maxExp || EXP_PER_THIEN_DAO)) {
-            targetTang.hasThienDao = true;
-            targetTang.thienDaoName = `${targetTang.originName || 'Bản Nguyên'} Thiên Đạo`;
-            targetTang.isGateOpen = true;
-            state.logs.unshift({
-              text: `[KHẢI MINH THĂNG TINH] [${targetTang.name}] đã ngưng tụ thành công [${targetTang.thienDaoName}], TÀNG MÔN ẦM ẦM MỞ RA!`,
-              time: Date.now()
-            });
-          }
+      } else if (target?.mode === 'training') {
+        const gate = target.gate;
+        const multiplier = state.assignedHuyenLo?.[gate.id] ? 1 + HOA_LO_SPEED_BONUS : 1;
+        gate.exp = Math.min(gate.maxExp, (gate.exp || 0) + Math.round(gainedExp * multiplier));
+        if (gate.exp === gate.maxExp) {
+          gate.hasThienDao = true;
+          gate.thienDaoName = `${gate.originName || 'Bản Nguyên'} Thiên Đạo`;
+          gate.isGateOpen = true;
+          state.logs.unshift({
+            text: `[KHẢI MINH THĂNG TINH] [${gate.name}] đã ngưng tụ thành công [${gate.thienDaoName}], TÀNG MÔN ẦM ẦM MỞ RA!`,
+            time: Date.now(),
+          });
         }
       }
-    }
-
-    if (isLinhTang) {
       const saved = saveCultivationState(state);
       if (!saved) return { state: getCultivationState(), gainedExp: 0, gainedThienMenh: 0 };
-      return { state, gainedExp, gainedThienMenh, convertedToTienTinh: 0, isFirstRead: false, droppedLamp, droppedArtifact, breakthrough, thienDaoEncounter };
+      return { state, gainedExp, gainedThienMenh, convertedToTienTinh: 0, isFirstRead: false, droppedLamp, droppedArtifact, breakthrough };
     }
   } else {
     const allOwnedLamps = [...(state.inventoryLamps || []), ...(state.absorbedLamps || [])];
@@ -4262,7 +4234,9 @@ export function breakthroughToLinhTang(selectedDaoAnhIds) {
       hasEasterEggThienDao = true;
     }
 
+    const costs = getLinhTangCosts(i + 1);
     newLinhTangs.push({
+      ...costs,
       id: i + 1,
       name: `${originName} Bí Tàng`,
       originName: originName,
@@ -4274,15 +4248,12 @@ export function breakthroughToLinhTang(selectedDaoAnhIds) {
       artifactId: da?.artifactId || null,
       artId: da?.lampId || da?.artifactId || null,
       type: 'bi_tang',
-      exp: isThienDaoSlot ? EXP_PER_THIEN_DAO : 0,
-      maxExp: EXP_PER_THIEN_DAO,
+      exp: isThienDaoSlot ? costs.maxExp : 0,
       hasThienDao: isThienDaoSlot,
       thienDaoName: isThienDaoSlot ? 'Chí Tôn Thiên Đạo' : `${originName} Thiên Đạo`,
       isGateOpen: isThienDaoSlot,
       thanHuyetNhuc: 0,
-      maxThanHuyetNhuc: THIEN_MENH_PER_THAN_TANG,
       diTienLuuExp: 0,
-      maxDiTienLuuExp: EXP_PER_DI_TIEN_LUU,
       isNurturingDiTienLuu: false,
       isThanLinhThai: false,
       assignedLampId: null,
@@ -4297,7 +4268,7 @@ export function breakthroughToLinhTang(selectedDaoAnhIds) {
 
   const daoAnhNamesList = chosenDaoAnhs.filter(Boolean).map(da => da.name || da.palaceName).join(', ');
   const msg = hasEasterEggThienDao
-    ? `[ĐỘT PHÁ LINH TÀNG ĐẠI THÀNH] Đạo hữu đã chọn 5 Tôn Đạo Anh [${daoAnhNamesList}] làm nguyên liệu chính đúc nên 5 Tòa Bí Tàng. Nhờ có [${firstProminentDa?.name}], Tòa 1 tự mang Phôi Thiên Đạo, TÀNG MÔN ẦM ẦM MỞ RA!`
+    ? `[ĐỘT PHÁ LINH TÀNG ĐẠI THÀNH] Đạo hữu đã chọn 5 Tôn Đạo Anh [${daoAnhNamesList}] làm nguyên liệu chính đúc nên 5 Tòa Bí Tàng. Nhờ có [${firstProminentDa?.name}], Tòa 1 ngưng tụ Chí Tôn Thiên Đạo, TÀNG MÔN ẦM ẦM MỞ RA!`
     : `[ĐỘT PHÁ LINH TÀNG THÀNH CÔNG] Đạo hữu đã chọn 5 Tôn Đạo Anh [${daoAnhNamesList}] làm nguyên liệu chính đúc nên 5 Tòa Bí Tàng. Bắt đầu hành trình Dưỡng Đạo Khải Minh!`;
 
   state.logs.unshift({ text: msg, time: Date.now() });
@@ -4493,43 +4464,7 @@ export function dropDaoAnhKiep(daoAnhId) {
 }
 
 /**
- * Dùng 1 Thiên Đạo Phôi từ túi đồ để hoàn tất Thiên Đạo tức thì
- */
-export function attachThienDaoFromInventory(tangIndex) {
-  const state = getCultivationState();
-  if (state.realm !== 'linh_tang') throw new Error('Chưa ở cảnh giới Linh Tàng.');
-  if ((state.inventoryThienDaoPhoi || 0) <= 0) {
-    throw new Error('Trong túi trữ vật không có Thiên Đạo Phôi.');
-  }
-  const tang = state.linhTangs?.find(t => t.id === tangIndex);
-  if (!tang || !tang.isInitialized) throw new Error('Tòa chưa được khởi tạo.');
-  if (tang.isGateOpen) throw new Error('Tòa này đã có Thiên Đạo, Tàng Môn đã mở!');
-
-  if (tangIndex > 1) {
-    const prevTang = state.linhTangs?.find(t => t.id === tangIndex - 1);
-    if (!prevTang || !prevTang.isGateOpen) {
-      throw new Error(`Cần hoàn tất tòa thứ ${tangIndex - 1} trước khi khảm nạp cho tòa này!`);
-    }
-  }
-
-  state.inventoryThienDaoPhoi -= 1;
-  tang.exp = tang.maxExp || EXP_PER_THIEN_DAO;
-  tang.hasThienDao = true;
-  tang.thienDaoName = `${tang.originName || 'Hỗn Độn'} Thiên Đạo (Kỳ Ngộ)`;
-  tang.isGateOpen = true;
-  state.targetLinhTangIndex = Math.min(5, tangIndex + 1);
-
-  state.logs.unshift({
-    text: `[DUNG NHẬP THIÊN ĐẠO] [${tang.name}] lập tức viên mãn, TÀNG MÔN ẦM ẦM MỞ RA!`,
-    time: Date.now()
-  });
-
-  if (!saveCultivationState(state)) throw new Error('Không thể lưu Khảm Nạp. Vui lòng thử lại.');
-  return state;
-}
-
-/**
- * Chuyển hóa Bí Tàng sang Thần Tàng (tiêu hao 10.000 Thiên Mệnh)
+ * Chuyển hóa Bí Tàng sang Thần Tàng theo chi phí của Tòa
  */
 export function convertBiTangToThanTang(tangIndex) {
   const state = getCultivationState();
@@ -4538,18 +4473,19 @@ export function convertBiTangToThanTang(tangIndex) {
   if (!tang || !tang.isInitialized) throw new Error('Tòa chưa được khởi tạo.');
   if (tang.type === 'than_tang') throw new Error('Tòa này đã là Thần Tàng rồi.');
 
-  if ((state.totalThienMenh || 0) < THIEN_MENH_PER_THAN_TANG) {
-    throw new Error(`Cần tối thiểu ${THIEN_MENH_PER_THAN_TANG.toLocaleString()} Lực Thiên Mệnh để nuôi đủ Thần Huyết Nhục (Hiện có: ${(state.totalThienMenh || 0).toLocaleString()})!`);
+  const { maxThanHuyetNhuc: cost } = getLinhTangCosts(tang.id);
+  if ((state.totalThienMenh || 0) < cost) {
+    throw new Error(`Cần tối thiểu ${cost.toLocaleString()} Lực Thiên Mệnh để nuôi đủ Thần Huyết Nhục (Hiện có: ${(state.totalThienMenh || 0).toLocaleString()})!`);
   }
 
-  state.totalThienMenh -= THIEN_MENH_PER_THAN_TANG;
+  state.totalThienMenh -= cost;
   tang.type = 'than_tang';
-  tang.thanHuyetNhuc = THIEN_MENH_PER_THAN_TANG;
+  tang.thanHuyetNhuc = cost;
   tang.name = tang.name.replace(/Bí Tàng/gi, 'Thần Tàng').trim();
   if (!tang.name.includes('Thần Tàng')) tang.name += ' Thần Tàng';
 
   state.logs.unshift({
-    text: `[THẦN HUYẾT NHỤC BỒI DƯỠNG] Đã tiêu hao ${THIEN_MENH_PER_THAN_TANG.toLocaleString()} Thiên Mệnh chuyển hóa [${tang.name}] thành THẦN TÀNG vĩnh viễn! Toàn bộ bảo vật đã đồng hóa thành Thần Khí!`,
+    text: `[THẦN HUYẾT NHỤC BỒI DƯỠNG] Đã tiêu hao ${cost.toLocaleString()} Thiên Mệnh chuyển hóa [${tang.name}] thành THẦN TÀNG vĩnh viễn! Toàn bộ bảo vật đã đồng hóa thành Thần Khí!`,
     time: Date.now()
   });
 
@@ -4571,7 +4507,15 @@ export function toggleDiTienLuu(tangIndex, isNurturing) {
     throw new Error('Cần Thần Tàng đạt Viên Mãn (đã có Thiên Đạo) trước khi mở Dị Tiên Lưu!');
   }
 
-  tang.isNurturingDiTienLuu = isNurturing !== undefined ? isNurturing : !tang.isNurturingDiTienLuu;
+  if (tang.isThanLinhThai) throw new Error('Tòa này đã hoàn thành Hồn Ti.');
+
+  const enable = isNurturing ?? !tang.isNurturingDiTienLuu;
+  if (enable) {
+    for (const other of state.linhTangs) {
+      if (other !== tang && other.isNurturingDiTienLuu) other.isNurturingDiTienLuu = false;
+    }
+  }
+  tang.isNurturingDiTienLuu = enable;
   state.logs.unshift({
     text: tang.isNurturingDiTienLuu
       ? `[Dị Tiên Lưu] Đã kích hoạt cho [${tang.name}]! Tu Vi đọc sách sẽ tích lũy dệt Hồn Ti.`

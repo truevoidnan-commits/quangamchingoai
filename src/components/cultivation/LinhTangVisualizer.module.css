@@ -152,121 +152,96 @@
    CỔ ĐỈNH TAM TÚC THẦN HỎA LÔ (THIẾT KẾ ĐỈNH ĐỒNG 3 CHÂN UY LỰC)
    ========================================================================= */
 
-.sacredFurnacePedestal {
-  position: absolute;
-  bottom: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  z-index: 6;
-  pointer-events: none;
-}
-
-/* Ngọn Lửa Thần Bốc Cao Sinh Động */
-.cauldronFlame {
-  position: absolute;
-  top: -38px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 28px;
-  height: 44px;
-  pointer-events: none;
-  animation: flameBurn 1.6s ease-in-out infinite;
-}
-
-.flameOuter {
-  position: absolute;
-  inset: 0;
-  border-radius: 50% 50% 30% 30% / 60% 60% 35% 35%;
-  background: radial-gradient(ellipse at 50% 85%, #fde047 15%, #f97316 55%, #ef4444 85%, transparent 100%);
-  filter: drop-shadow(0 -4px 14px #f97316) drop-shadow(0 0 22px rgba(239, 68, 68, 0.8));
-}
-
-.flameCore {
-  position: absolute;
-  bottom: 4px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 12px;
-  height: 22px;
-  border-radius: 50% 50% 35% 35% / 60% 60% 40% 40%;
-  background: radial-gradient(ellipse at 50% 80%, #ffffff 30%, #fef08a 80%, transparent 100%);
-  filter: blur(0.5px);
-}
-
-@keyframes flameBurn {
-  0% { transform: translateX(-50%) scale(1) scaleY(1); }
-  35% { transform: translateX(-50%) scale(1.08) scaleY(1.18) rotate(2deg); }
-  70% { transform: translateX(-50%) scale(0.94) scaleY(0.92) rotate(-2deg); }
-  100% { transform: translateX(-50%) scale(1) scaleY(1); }
-}
-
-/* Đỉnh Đồng 3 Chân Cổ Kính */
-.ancientCauldron {
-  width: 52px;
-  height: 26px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.cauldronBody {
-  width: 44px;
-  height: 18px;
-  background: linear-gradient(180deg, #b45309 0%, #78350f 40%, #291004 100%);
-  border: 1.5px solid #f59e0b;
-  border-radius: 2px 2px 14px 14px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.9), inset 0 1px 4px rgba(254, 240, 138, 0.6);
-  z-index: 2;
-}
-
-.cauldronHandleLeft, .cauldronHandleRight {
-  position: absolute;
-  top: 1px;
-  width: 6px;
-  height: 10px;
-  border: 1.5px solid #f59e0b;
-  border-radius: 3px;
-  background: #78350f;
-  z-index: 1;
-}
-
-.cauldronHandleLeft { left: 0; }
-.cauldronHandleRight { right: 0; }
-
-.cauldronLegs {
-  display: flex;
-  justify-content: space-between;
-  width: 32px;
-  height: 8px;
-  margin-top: -2px;
-  z-index: 1;
-}
-
-.leg {
-  width: 5px;
-  height: 8px;
-  background: linear-gradient(180deg, #78350f 0%, #1c0a02 100%);
-  border: 1px solid #d97706;
-  border-radius: 0 0 3px 3px;
-}
-
-.legCenter {
-  width: 6px;
-  height: 6px;
-  background: linear-gradient(180deg, #78350f 0%, #1c0a02 100%);
-  border: 1px solid #d97706;
-  border-radius: 0 0 2px 2px;
-}
-
 /* =========================================================================
    THÔNG TIN CHÂN BỆ ĐÁ (TINH GIẢN, KHÔNG CẮT CHỮ, KHÔNG EMOJI)
    ========================================================================= */
 
+.gateFurnace {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-start: 5px;
+  width: 38px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.gateFurnace img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.lampActiveThumb.activeFurnaceArtwork {
+  object-fit: contain;
+  border: 0;
+  box-shadow: none;
+}
+
+/* Keep reflections within the badge, below the picture frame. */
+.gateFurnace::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 4px 3px 2px;
+  background: var(--furnace-reflection);
+  transform-origin: center 70%;
+  opacity: .62;
+}
+
+.gateFurnace[data-furnace-effect='ember'] {
+  --furnace-reflection: radial-gradient(ellipse at 47% 74%, var(--furnace-light), transparent 64%);
+  --furnace-motion: furnaceEmber 3.5s ease-in-out infinite;
+}
+.gateFurnace[data-furnace-effect='orbit'] {
+  --furnace-reflection: radial-gradient(ellipse at 72% 52%, transparent 24%, var(--furnace-light) 40%, transparent 67%);
+  --furnace-motion: furnaceOrbit 6s ease-in-out infinite;
+}
+.gateFurnace[data-furnace-effect='mist'] {
+  --furnace-reflection: radial-gradient(ellipse at 55% 36%, var(--furnace-light), transparent 70%);
+  --furnace-motion: furnaceMist 5.5s ease-in-out infinite;
+}
+.gateFurnace[data-furnace-effect='ring'] {
+  --furnace-reflection: radial-gradient(ellipse at 52% 63%, transparent 32%, var(--furnace-light) 46%, transparent 62%);
+  --furnace-motion: furnaceRing 5s ease-out infinite;
+}
+.gateFurnace[data-furnace-effect='void'] {
+  --furnace-reflection: radial-gradient(ellipse at 32% 58%, var(--furnace-light), transparent 53%);
+  --furnace-motion: furnaceVoid 5.7s ease-in-out infinite;
+}
+.gateFurnace[data-furnace-effect='seed'] {
+  --furnace-reflection:
+    radial-gradient(circle at 22% 58%, var(--furnace-light), transparent 13%),
+    radial-gradient(circle at 78% 34%, var(--furnace-light), transparent 12%);
+  --furnace-motion: furnaceMist 4.8s ease-in-out infinite;
+}
+.gateFurnace[data-furnace-effect='thread'] {
+  --furnace-reflection: linear-gradient(118deg, transparent 23%, var(--furnace-light) 48%, transparent 70%);
+  --furnace-motion: furnaceThread 6.5s ease-in-out infinite;
+}
+.gateFurnace[data-furnace-effect='rays'] {
+  --furnace-reflection:
+    radial-gradient(ellipse at 50% 39%, var(--furnace-light), transparent 55%),
+    radial-gradient(ellipse at 62% 72%, var(--furnace-light), transparent 60%);
+  --furnace-motion: furnaceRing 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gateFurnace::before { animation: var(--furnace-motion); }
+}
+
+@keyframes furnaceEmber { 50% { opacity: .34; transform: scale(.9, 1.12); } }
+@keyframes furnaceOrbit { 50% { opacity: .4; transform: rotate(-16deg) translateX(2px); } }
+@keyframes furnaceMist { 50% { opacity: .32; transform: translateY(-2px); } }
+@keyframes furnaceRing { 50% { opacity: .26; transform: scale(1.13); } }
+@keyframes furnaceVoid { 50% { opacity: .24; transform: scale(.8); } }
+@keyframes furnaceThread { 50% { opacity: .24; transform: translateX(4px); } }
+
 .gateLabelBlock {
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   flex: 1;
@@ -1461,10 +1436,6 @@
     letter-spacing: .035em;
     text-align: center;
   }
-}
-
-@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
-  .container .cauldronFlame { animation: none; }
 }
 
 @media (min-width: 1025px) {

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from '../ui/Icon';
-import { EXP_PER_THIEN_DAO, EXP_PER_DI_TIEN_LUU, HOA_LO_SPEED_BONUS, canDescendFromLinhTang, getActiveProfile } from '../../lib/cultivation';
+import { getLinhTangReadingTarget, HOA_LO_SPEED_BONUS, canDescendFromLinhTang, getActiveProfile } from '../../lib/cultivation';
 import { DAO_ANH_LIST, getDaoAnhElementType } from '../../lib/daoAnhData';
 import { resolveGateArtwork } from './linhTangArtwork';
 import styles from './LinhTangOverview.module.css';
@@ -28,11 +28,11 @@ export default function LinhTangOverview({ cultivation, combatPower, totalExp, o
   const gates = cultivation?.linhTangs || [];
   const openCount = gates.filter(gate => gate.isGateOpen).length;
   const spiritCount = gates.filter(gate => gate.type === 'than_tang' && gate.isThanLinhThai).length;
-  const soul = gates.find(gate => gate.type === 'than_tang' && gate.isNurturingDiTienLuu && !gate.isThanLinhThai);
-  const training = soul || gates.find(gate => gate.id === cultivation?.targetLinhTangIndex && gate.isInitialized && !gate.isGateOpen)
-    || gates.find(gate => gate.isInitialized && !gate.isGateOpen);
-  const goal = soul ? soul.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU : training?.maxExp || EXP_PER_THIEN_DAO;
-  const progress = soul ? soul.diTienLuuExp || 0 : training?.exp || 0;
+  const target = getLinhTangReadingTarget(cultivation || {});
+  const training = target?.gate;
+  const soul = target?.mode === 'soul';
+  const goal = soul ? training.maxDiTienLuuExp : training?.maxExp || 1;
+  const progress = soul ? training.diTienLuuExp || 0 : training?.exp || 0;
   const percent = Math.min(100, Math.max(0, Math.floor(progress / goal * 100)));
   const activeFurnaces = gates.filter(gate => cultivation?.assignedHuyenLo?.[gate.id]).length;
   const trainingEntry = training && catalog.find(entry => matchesSource(training, entry.sourceId));
@@ -74,7 +74,6 @@ export default function LinhTangOverview({ cultivation, combatPower, totalExp, o
         <h2><Icon name="sparkle" size={15} /> Hiệu quả và thuộc tính</h2>
         <dl className={styles.effectStats}>
           <div><dt>Lực Thiên Mệnh</dt><dd>{number.format(cultivation?.totalThienMenh || 0)} TM</dd></div>
-          <div><dt>Thiên Đạo Phôi</dt><dd>{number.format(cultivation?.inventoryThienDaoPhoi || 0)}</dd></div>
           <div><dt>Tòa gắn Hỏa Lò</dt><dd>{activeFurnaces}/5</dd></div>
           {trainingEntry && <div><dt>Hệ của Tòa đang dưỡng</dt><dd>{getDaoAnhElementType(trainingEntry.category).name}</dd></div>}
         </dl>
@@ -137,7 +136,7 @@ function LinhTangDescent({ eligible, onDescend }) {
         <dialog ref={dialogRef} className={styles.descentDialog} aria-labelledby="linh-tang-descent-title">
           <h2 id="linh-tang-descent-title">Xác nhận Ngã Cảnh</h2>
           <p>Trở về {descentDestination}. Toàn bộ Tàng Môn, Dưỡng Đạo, Hồn Ti và Thần Linh Thái hiện tại sẽ mất.</p>
-          <p>Giữ 13 Đạo Anh và tài nguyên còn sở hữu. Thiên Mệnh và Thiên Đạo Phôi đã tiêu hao sẽ không được hoàn trả.</p>
+          <p>Giữ 13 Đạo Anh và tài nguyên còn sở hữu. Thiên Mệnh đã tiêu hao sẽ không được hoàn trả.</p>
           <p>Cần tích lũy lại 100.000 EXP từ đầu để đột phá Linh Tàng.</p>
           {error && <p role="alert">{error}</p>}
           <div>
