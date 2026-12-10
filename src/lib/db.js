@@ -156,7 +156,7 @@ export async function getNovelContentSnapshot(novelId) {
   return { exists: Boolean(novel), chapters, deletions: novel?.chapterDeletions || [], edits: novel?.chapterEdits || [] };
 }
 
-export async function applySyncedNovelContent(novelId, before, chapters, deletedIds, { partial = false } = {}) {
+export async function applySyncedNovelContent(novelId, before, chapters, deletedIds, { partial = false, keepPending = false } = {}) {
   const db = await getDB();
   const tx = db.transaction(['novels', 'chapters'], 'readwrite');
   const novels = tx.objectStore('novels');
@@ -180,7 +180,7 @@ export async function applySyncedNovelContent(novelId, before, chapters, deleted
     throw new Error('Định danh chương đã được dùng trong IndexedDB.');
   }
   if (novel) {
-    if (!partial) {
+    if (!partial && !keepPending) {
       delete novel.chapterDeletions;
       delete novel.chapterEdits;
     }
@@ -191,6 +191,30 @@ export async function applySyncedNovelContent(novelId, before, chapters, deleted
     ...chapters.map(chapter => partial ? store.add(chapter) : store.put(chapter)),
     ...(novel ? [novels.put(novel)] : []),
   ]);
+  await tx.done;
+  return true;
+}
+
+export async function acknowledgeSyncedNovelContent(novelId, appliedChapters, before) {
+  if (!before.deletions.length && !before.edits.length) return true;
+  const db = await getDB();
+  const tx = db.transaction(['novels', 'chapters'], 'readwrite');
+  const novels = tx.objectStore('novels');
+  const [novel, current] = await Promise.all([
+    novels.get(novelId),
+    tx.objectStore('chapters').index('novelId_order').getAll(IDBKeyRange.bound([novelId, -Infinity], [novelId, Infinity])),
+  ]);
+  const byId = new Map(appliedChapters.map(chapter => [chapter.id, chapter]));
+  if (!novel || current.length !== byId.size ||
+      current.some(chapter => JSON.stringify(chapter) !== JSON.stringify(byId.get(chapter.id))) ||
+      JSON.stringify(novel.chapterDeletions || []) !== JSON.stringify(before.deletions) ||
+      JSON.stringify(novel.chapterEdits || []) !== JSON.stringify(before.edits)) {
+    await tx.done;
+    return false;
+  }
+  delete novel.chapterDeletions;
+  delete novel.chapterEdits;
+  await novels.put(novel);
   await tx.done;
   return true;
 }

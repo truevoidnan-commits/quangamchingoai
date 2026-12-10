@@ -3,9 +3,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { PageShell, Card, Button } from '../components/ui/FormKit';
 import { supabase } from '../lib/supabaseClient.js';
-import { performSync, checkFirstSyncCondition, compareNovelContent, resyncNovel } from '../lib/sync/syncEngine.js';
-import { getSyncLedger } from '../lib/sync/syncLedger.js';
-import { deleteNovelDB, getChapters } from '../lib/db.js';
+import { performSync, checkFirstSyncCondition, scanNovelContentMismatches, resyncNovel } from '../lib/sync/syncEngine.js';
+import { getLatestSyncLedger, getNovelConflictWarning } from '../lib/sync/syncLedger.js';
+import { deleteNovelDB } from '../lib/db.js';
 import { removeFromLibrary, getLibrary } from '../lib/storage.js';
 import { isProductionHost } from '../lib/sync/envProtection.js';
 import { isAutoSyncEnabled, setAutoSyncEnabled, getSyncStatus, setConflictDialogOpen } from '../lib/sync/autoSync.js';
@@ -39,80 +39,81 @@ export default function SyncPage() {
   const [syncProgress, setSyncProgress] = useState(null);
   const [syncResult, setSyncResult] = useState(null);
   const [syncError, setSyncError] = useState('');
-  const [lastSyncedAt, setLastSyncedAt] = useState(getSyncLedger()?.lastSyncedAt || 0);
+  const [lastSyncedAt, setLastSyncedAt] = useState(0);
   const [needsReload, setNeedsReload] = useState(false);
+
 
   // Diagnostics: Mismatched novels
   const [mismatchedNovels, setMismatchedNovels] = useState([]);
   const [isScanningMismatches, setIsScanningMismatches] = useState(false);
-  const [mismatchScanUserId, setMismatchScanUserId] = useState(null);
-  const hasScannedMismatches = Boolean(session?.user && mismatchScanUserId === session.user.id);
+  const [scan, setScan] = useState(null);
+  const [scanOwner, setScanOwner] = useState(null);
+  const scanRequest = useRef(0);
+  const scanUser = session?.user?.id;
+  useEffect(() => {
+    let active = true;
+    setLastSyncedAt(0);
+    if (scanUser) {
+      getLatestSyncLedger(scanUser).then(ledger => {
+        if (active) setLastSyncedAt(value => Math.max(value, ledger.lastSyncedAt || 0));
+      }).catch(error => console.warn('Không đọc được sổ đồng bộ:', error));
+    }
+    return () => { active = false; };
+  }, [scanUser]);
+  const currentScan = scanOwner === scanUser ? scan : null;
+  const visibleMismatches = scanOwner === scanUser ? mismatchedNovels : [];
+  const knownConflicts = scanUser ? getLibrary({ includeHidden: true }).filter(item =>
+    getNovelConflictWarning(scanUser, item.id) && !visibleMismatches.some(row => row.novelId === item.id)) : [];
+  const scanRows = [...visibleMismatches, ...knownConflicts.map(item => ({
+    novelId: item.id, title: item.title, hidden: item.isHidden, status: 'warning', warning: true,
+  }))];
+
+  useEffect(() => {
+    ++scanRequest.current;
+    setScan(null);
+    setScanOwner(null);
+    setMismatchedNovels([]);
+    setIsScanningMismatches(false);
+  }, [scanUser]);
 
   const scanNovelMismatches = async () => {
-    if (!session?.user) return;
+    if (!scanUser) return;
+    const request = ++scanRequest.current;
     setIsScanningMismatches(true);
+    setScan(null);
+    setScanOwner(scanUser);
+    const previous = new Set(visibleMismatches
+      .filter(item => ['content', 'count'].includes(item.status) || item.warning || item.novelDiagnostic?.conflictCount > 0)
+      .map(item => item.novelId));
+    setMismatchedNovels([]);
     try {
-      const library = getLibrary();
-      if (!library || library.length === 0) {
-        setMismatchedNovels([]);
-        setMismatchScanUserId(session.user.id);
-        return;
-      }
-
-      const { data: cloudRows, error } = await supabase
-        .from('novels')
-        .select('id, title, chapter_count, content_path, deleted_at')
-        .eq('user_id', session.user.id);
-
-      if (error) throw error;
-      const cloudMap = new Map((cloudRows || []).map(r => [r.id, r]));
-
-      const results = [];
-      for (const item of library) {
-        const cloudItem = cloudMap.get(item.id);
-        if (!cloudItem || cloudItem.deleted_at) continue;
-
-        let realLocalCount = item.chapterCount || item.totalChapters || 0;
-        let cloudCount = cloudItem.chapter_count || 0;
-        let differs = false;
-        let errorMsg = null;
-        try {
-          const chapters = await getChapters(item.id);
-          realLocalCount = chapters.length;
-          ({ cloudCount, differs } = await compareNovelContent(supabase, session.user.id, cloudItem, chapters));
-        } catch (error) {
-          errorMsg = error.message;
-        }
-
-        if (differs || errorMsg) {
-          results.push({
-            novelId: item.id,
-            title: item.title || cloudItem.title || item.id,
-            localCount: realLocalCount,
-            cloudCount,
-            status: errorMsg ? 'error' : 'idle',
-            errorMsg,
-          });
-        }
-      }
-      setMismatchedNovels(results);
-      setMismatchScanUserId(session.user.id);
-    } catch (err) {
-      console.warn('Lỗi quét kiểm tra độ lệch:', err);
+      const library = getLibrary({ includeHidden: true });
+      const next = await scanNovelContentMismatches(supabase, scanUser, library);
+      if (request !== scanRequest.current) return;
+      setMismatchedNovels(next.items.map(item => ({
+        ...item, warning: item.warning || (previous.has(item.novelId) && ['skipped', 'error'].includes(item.status)),
+      })).filter(item => item.status !== 'matched' || item.warning));
+      setScan(next);
+    } catch {
+      if (request !== scanRequest.current) return;
+      setScan({ listError: 'Chưa đọc được dữ liệu để hoàn tất lần quét này.' });
     } finally {
-      setIsScanningMismatches(false);
+      if (request === scanRequest.current) setIsScanningMismatches(false);
     }
   };
 
   const handleResyncSingleNovel = async (novelId) => {
+    setScan(null);
     setMismatchedNovels(prev => prev.map(n => n.novelId === novelId ?
-      { ...n, status: 'resyncing', errorMsg: null, novelDiagnostic: null } : n));
+      { ...n, status: 'resyncing', errorMsg: null } : n));
     try {
       const res = await resyncNovel(novelId, { supabase, userId: session.user.id });
       if (res.success) {
         setMismatchedNovels(prev => prev.map(n => n.novelId === novelId ? {
           ...n,
           status: 'done',
+          warning: false,
+          novelDiagnostic: null,
           localCount: res.merged,
           cloudCount: res.merged,
         } : n));
@@ -795,7 +796,7 @@ export default function SyncPage() {
                 className={styles.btnLogAction}
                 style={{ padding: '6px 12px', fontSize: '0.82rem', borderColor: 'rgba(234, 179, 8, 0.4)', color: '#facc15' }}
                 onClick={scanNovelMismatches}
-                disabled={isScanningMismatches}
+                disabled={isScanningMismatches || visibleMismatches.some(item => item.status === 'resyncing')}
               >
                 <Icon name="refresh" size={13} className={isScanningMismatches ? styles.spinnerIcon : undefined} />
                 <span>{isScanningMismatches ? 'Đang quét...' : 'Quét kiểm tra độ lệch'}</span>
@@ -805,15 +806,20 @@ export default function SyncPage() {
               Quét để đối chiếu nội dung trong máy với Cloud. Bạn có thể xem chi tiết chỉ đọc trước khi quyết định gộp.
             </p>
 
-            {hasScannedMismatches && mismatchedNovels.length === 0 && (
-              <div className={styles.alertSuccess} style={{ margin: '8px 0', fontSize: '0.84rem' }}>
-                <Icon name="check" size={14} /> Tất cả truyện trong Thư viện đều khớp số chương với Cloud!
-              </div>
-            )}
 
-            {hasScannedMismatches && mismatchedNovels.length > 0 && (
+            {currentScan?.listError && <p role="alert">Quét thất bại · {currentScan.listError}</p>}
+            {currentScan?.totals && <div role="status">
+              <p>Tổng {currentScan.totals.total} truyện · Đã kiểm tra {currentScan.totals.checked} · Khớp nội dung {currentScan.totals.matched}</p>
+              <p>Lệch số chương {currentScan.totals.count} · Lệch nội dung dù cùng số chương {currentScan.totals.content}</p>
+              <p>Bỏ qua {currentScan.totals.skipped} · Chưa kiểm tra được {currentScan.totals.error}</p>
+              {currentScan.totals.total > 0 && currentScan.totals.total === currentScan.totals.matched && !scanRows.length &&
+                <p className={styles.alertSuccess}>Nội dung khớp ở tất cả truyện đã quét.</p>}
+            </div>}
+
+            {scanRows.length > 0 && (
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
-                {mismatchedNovels.map((item) => (
+                {scanRows.map((item) => (
                   <div
                     key={item.novelId}
                     style={{
@@ -829,10 +835,11 @@ export default function SyncPage() {
                     }}
                   >
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.92rem', color: '#f8fafc' }}>{item.title}</div>
+                      <div style={{ fontWeight: 600, fontSize: '0.92rem', color: '#f8fafc' }}>{item.title}{item.hidden && ' · Đang ẩn'}</div>
                       <div style={{ fontSize: '0.82rem', color: '#fbbf24', marginTop: 2 }}>
-                        Máy này: <strong>{item.localCount}</strong> chương · Cloud: <strong>{item.cloudCount}</strong> chương
+                        Máy này: <strong>{item.localCount ?? 'chưa rõ'}</strong> chương · Cloud: <strong>{item.cloudCount ?? 'chưa rõ'}</strong> chương
                       </div>
+                      {item.warning && <p role="status">Xung đột đã phát hiện · Chưa xác nhận đã giải quyết.</p>}
                       {item.errorMsg && (
                         <div style={{ fontSize: '0.78rem', color: '#f87171', marginTop: 2 }}>
                           {item.errorMsg}
@@ -844,7 +851,7 @@ export default function SyncPage() {
                         <span style={{ fontSize: '0.84rem', color: '#34d399', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <Icon name="check" size={14} /> Đã gộp ({item.localCount} chương)
                         </span>
-                      ) : (
+                      ) : ['skipped', 'warning', 'matched'].includes(item.status) || (item.status === 'error' && item.localCount == null && !item.novelDiagnostic) ? null : (
                         <button
                           type="button"
                           className={styles.btnPrimary}
@@ -864,7 +871,7 @@ export default function SyncPage() {
                         </button>
                       )}
                     </div>
-                    {item.status !== 'resyncing' && item.status !== 'done' &&
+                    {item.status !== 'resyncing' && item.status !== 'done' && (item.status !== 'skipped' || item.warning) &&
                       <NovelSyncDiagnostic key={session.user.id} client={supabase} userId={session.user.id}
                         novelId={item.novelId} title={item.title} report={item.novelDiagnostic} />}
                   </div>

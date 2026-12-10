@@ -8,10 +8,14 @@ import { setSyncStatus } from './autoSync.js';
 import { notifyOtherDevices } from './realtimeSignal.js';
 import { supabase } from '../supabaseClient.js';
 import { mergeChapterSets } from './chapterMerge.js';
-import { NovelSnapshotError, snapshotDownloadFailure, createNovelSyncDiagnostic } from './novelSyncDiagnostics.js';
+import { NovelSnapshotError, snapshotDownloadFailure, createNovelSyncDiagnostic, addNovelContentComparison } from './novelSyncDiagnostics.js';
 
 import {
-  getSyncLedger,
+  getLatestSyncLedger,
+  needsLedgerAccountConfirmation,
+  getLatestNovelConflictWarning,
+  rememberNovelConflict,
+  clearNovelConflictWarning,
   saveSyncLedger,
   getDeviceId,
   getDirtyNovels,
@@ -36,6 +40,7 @@ import {
   getChapters,
   getNovelContentSnapshot,
   applySyncedNovelContent,
+  acknowledgeSyncedNovelContent,
   applyNovelSourceMetadata,
   saveNovel,
   deleteNovelDB,
@@ -178,7 +183,8 @@ export function backupCultivationState(state) {
  * Kiểm tra điều kiện lần đầu đồng bộ khi cả hai bên đều có dữ liệu
  */
 export function checkFirstSyncCondition({ cloudNovels = [], cloudCultivation = null, localLibrary = [], localCultivation = null, ledger = {} }) {
-  const isFirstSync = !ledger?.lastSyncedAt && Object.keys(ledger?.novels || {}).length === 0 && (!ledger?.cultivation?.lastSyncedRev);
+  const isFirstSync = needsLedgerAccountConfirmation(ledger) ||
+    (!ledger?.lastSyncedAt && Object.keys(ledger?.novels || {}).length === 0 && !ledger?.cultivation?.lastSyncedRev);
 
   const localHasNovels = localLibrary.length > 0;
   const localHasCultivation = (localCultivation?.totalExp || 0) > 0 || (localCultivation?._rev || 0) > 0;
@@ -609,7 +615,7 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
       idempotencyKey: pendingReq.idempotencyKey,
     });
 
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
 
     if (occRes.status === 'SUCCESS') {
       clearPendingCultivationRequest();
@@ -623,7 +629,7 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
         lastCloudUpdatedAt: now,
         conflictPending: false,
       };
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       clearCultivationConflictState();
 
       // Kiểm tra: nếu Cloud đã có revision mới hơn từ thiết bị khác
@@ -636,7 +642,7 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
         if (hasLocalMutations) {
           if (!ledger.cultivation) ledger.cultivation = {};
           ledger.cultivation.conflictPending = true;
-          saveSyncLedger(ledger);
+          await saveSyncLedger(ledger, userId);
           backupCultivationState(currentLocal);
           setCultivationConflictState({
             local: currentLocal,
@@ -658,7 +664,7 @@ export async function reconcilePendingCultivationRequest(supabase, userId) {
       backupCultivationState(currentLocal);
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       setCultivationConflictState({
         local: currentLocal,
         cloud: occRes.current_cloud,
@@ -696,7 +702,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       return { skipped: true, conflict: true, currentCloudRev: recRes.currentCloudRev };
     }
     if (recRes.committed) {
-      const freshLedger = getSyncLedger();
+      const freshLedger = await getLatestSyncLedger(userId);
       if (passedLedger) {
         Object.assign(passedLedger, freshLedger);
       }
@@ -711,7 +717,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     .single();
 
   if (getActiveProfile() !== 'real') return { skipped: true, reason: 'Sandbox profile never synced' };
-  const ledger = passedLedger || getSyncLedger();
+  const ledger = passedLedger || await getLatestSyncLedger(userId);
   const localState = getCultivationState('real');
   let localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
     ? localState._seq
@@ -752,7 +758,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
 
   const localPending = getLocalPendingSeconds();
 
-  const applyCloudCultivation = (cloudItem) => {
+  const applyCloudCultivation = async (cloudItem) => {
     backupCultivationState(localState);
     const cloudState = { ...(cloudItem.state || {}) };
     cloudState._rev = cloudItem.rev || cloudState._rev || 0;
@@ -785,7 +791,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       lastCloudUpdatedAt: cloudItem.updated_at || Date.now(),
       conflictPending: false,
     };
-    saveSyncLedger(ledger);
+    await saveSyncLedger(ledger, userId);
 
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent('cultivation_updated', { detail: cloudState }));
@@ -803,7 +809,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       && cloudRebirthId !== localState.linhTangRebirthId) {
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       backupCultivationState(localState);
       setCultivationConflictState({ local: localState, cloud: cloudCultivation, detectedAt: Date.now() });
       return { conflict: true, skipped: true, reason: 'linh_tang_rebirth_requires_reconciliation' };
@@ -812,7 +818,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     const cloudReceipt = cloudCultivation?.state?.thienDaoPhoiLegacyConversion;
     if (cloudReceipt && cloudReceipt.id !== localState.thienDaoPhoiLegacyConversion?.id) {
       if (canAdoptLegacyPhoiConversion(getCultivationState('real'), cloudCultivation, ledger.cultivation)) {
-        applyCloudCultivation(cloudCultivation);
+        await applyCloudCultivation(cloudCultivation);
         return { updatedFromCloud: true };
       }
       return { conflict: true, skipped: true, reason: 'legacy_phoi_snapshot_requires_reconciliation' };
@@ -863,7 +869,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
         lastPendingPushAt: now,
         conflictPending: false,
       };
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       clearCultivationConflictState();
 
       // Kiểm tra: nếu là Idempotent Replay và Cloud đã có revision mới hơn từ thiết bị khác:
@@ -874,7 +880,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
           // Local có thay đổi mới phát sinh, đồng thời Cloud đã tiến lên revision mới hơn -> XUNG ĐỘT
           if (!ledger.cultivation) ledger.cultivation = {};
           ledger.cultivation.conflictPending = true;
-          saveSyncLedger(ledger);
+          await saveSyncLedger(ledger, userId);
           backupCultivationState(currentLocal);
           setCultivationConflictState({
             local: currentLocal,
@@ -895,7 +901,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       backupCultivationState(localState);
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       setCultivationConflictState({
         local: localState,
         cloud: occRes.current_cloud,
@@ -916,7 +922,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       if ((localState.thienDaoPhoiLegacyConversion || localState.linhTangRebirthId) && cloudRev < lastSyncedRev) {
         return { skipped: true, reason: 'cloud_not_newer' };
       }
-      applyCloudCultivation(cloudCultivation);
+      await applyCloudCultivation(cloudCultivation);
       return { updatedFromCloud: true };
     }
     return { noop: true };
@@ -929,7 +935,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   // Máy hoàn toàn trống mà cloud có -> lấy cloud
   const isLocalEmpty = !localState || (localRev === 0 && (localState.totalExp || 0) === 0);
   if (isLocalEmpty && cloudCultivation && (cloudRev > 0 || (cloudCultivation.state?.totalExp || 0) > 0)) {
-    applyCloudCultivation(cloudCultivation);
+    await applyCloudCultivation(cloudCultivation);
     return { updatedFromCloud: true };
   }
 
@@ -949,7 +955,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   const isCloudChanged = isCloudRevChanged || isCloudPendingChanged;
 
   if (canAdoptLegacyPhoiConversion(localState, cloudCultivation, ledger.cultivation)) {
-    applyCloudCultivation(cloudCultivation);
+    await applyCloudCultivation(cloudCultivation);
     return { updatedFromCloud: true };
   }
 
@@ -980,7 +986,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     }
 
     if (choice === 'cloud') {
-      applyCloudCultivation(cloudCultivation);
+      await applyCloudCultivation(cloudCultivation);
       return { updatedFromCloud: true, conflictResolved: true };
     } else if (choice === 'local') {
       // Người dùng chọn "Giữ bản trên máy này": Gửi expected_rev = cloudRev (Cloud rev mới nhất vừa hiển thị)!
@@ -991,7 +997,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
       backupCultivationState(localState);
       if (!ledger.cultivation) ledger.cultivation = {};
       ledger.cultivation.conflictPending = true;
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       setCultivationConflictState({
         local: localState,
         cloud: cloudCultivation,
@@ -1002,7 +1008,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   }
 
   if (isCloudChanged && !isLocalChanged) {
-    applyCloudCultivation(cloudCultivation);
+    await applyCloudCultivation(cloudCultivation);
     return { updatedFromCloud: true };
   }
 
@@ -1079,9 +1085,9 @@ export async function pullNovelFromCloud(supabase, userId, cloudRow, ledger = nu
     setSyncBypassDirty(false);
   }
 
-  const currentLedger = ledger || getSyncLedger();
+  const currentLedger = ledger || await getLatestSyncLedger(userId);
   currentLedger.novels[novelId].lastSyncedMetaAt = cloudRow.updated_at;
-  saveSyncLedger(currentLedger);
+  await saveSyncLedger(currentLedger, userId);
   return { success: true };
 }
 
@@ -1331,10 +1337,25 @@ async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLo
   return { ...result, conflicts, deletions, retained, localRetained, cloudById };
 }
 
-export async function inspectNovelSync(client, userId, novelId, title) {
+export async function readNovelDiagnosticHistory(file, expectedHash, novelId) {
+  if (!file || !/\.(?:json\.gz|zip)$/i.test(file.name) || file.size > MAX_FILE_SIZE) {
+    throw new Error('Chọn tệp .json.gz hoặc .zip của bản sao, tối đa 45 MB.');
+  }
+  const checksum = expectedHash.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(checksum) || await sha256(await file.arrayBuffer()) !== checksum) {
+    throw new Error('SHA-256 của tệp lịch sử không khớp manifest.');
+  }
+  const payload = await decompressChapters(file, file.name.toLowerCase());
+  const chapters = Array.isArray(payload) ? payload : payload?.format === 1 ? payload.chapters : null;
+  if (!Array.isArray(chapters) || !chapters.length) throw new Error('Tệp lịch sử không có danh sách chương hợp lệ.');
+  validateChapters(chapters, novelId);
+  return { sha256: checksum, chapters: new Map(chapters.map(chapter => [chapter.id, chapter])) };
+}
+
+export async function inspectNovelSync(client, userId, novelId, title, { history, compareBodies = false } = {}) {
   const details = { novelId, title };
   try {
-    const lastPath = getSyncLedger().novels?.[novelId]?.lastSyncedContentPath;
+    const lastPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
     const dirty = getDirtyNovels()[novelId];
     details.local = await getNovelContentSnapshot(novelId);
     validateChapters(details.local.chapters, novelId);
@@ -1344,14 +1365,35 @@ export async function inspectNovelSync(client, userId, novelId, title) {
     }
     details.cloud = await downloadVerifiedNovelContent(client, userId, details.cloudRow);
     details.base = await verifiedChapterBase(client, userId, novelId, lastPath, details.cloudRow, details.cloud);
-    const { conflicts } = await analyzeNovelMerge(details.local, details.cloud, novelId, dirty, () => details.base, true);
+    let conflicts;
+    let mergeIssue = null;
+    try {
+      ({ conflicts } = await analyzeNovelMerge(details.local, details.cloud, novelId, dirty, () => details.base, true));
+    } catch (error) {
+      if (!(error instanceof NovelSnapshotError) || !compareBodies ||
+          !['ambiguous_deletion', 'missing_deletion_id'].includes(error.code)) throw error;
+      mergeIssue = error.code;
+    }
     const latest = await fetchNovelContentRow(client, userId, novelId);
     if (!sameContentVersion(details.cloudRow, latest)) {
       return createNovelSyncDiagnostic({ ...details, issue: 'snapshot_changed' });
     }
-    return createNovelSyncDiagnostic({ ...details, conflicts,
+    const report = createNovelSyncDiagnostic({ ...details, conflicts,
       issue: versionedContentName.test(lastPath || '') && !versionedContentName.test(details.cloudRow.content_path || '')
-        ? 'cloud_reverted' : null });
+        ? 'cloud_reverted' : mergeIssue });
+    if (!compareBodies) return report;
+    const comparison = await addNovelContentComparison(report, { ...details, conflicts, history });
+    const [cloudAfter, localAfter] = await Promise.all([
+      fetchNovelContentRow(client, userId, novelId), getNovelContentSnapshot(novelId),
+    ]);
+    const currentDirty = getDirtyNovels()[novelId];
+    const currentPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
+    if (!sameContentVersion(details.cloudRow, cloudAfter) || currentPath !== lastPath ||
+        dirty?.t !== currentDirty?.t || dirty?.reason !== currentDirty?.reason ||
+        JSON.stringify(details.local) !== JSON.stringify(localAfter)) {
+      return createNovelSyncDiagnostic({ ...details, issue: 'snapshot_changed' });
+    }
+    return comparison;
   } catch (error) {
     return createNovelSyncDiagnostic({ ...details,
       issue: error instanceof NovelSnapshotError ? error.code : snapshotDownloadFailure(error) });
@@ -1399,8 +1441,9 @@ async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, 
 async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
   newNovel = null, allowUpload = true, preferLocalOnTie = true,
 } = {}) {
-  const currentLedger = ledger || getSyncLedger();
-  const lastPath = currentLedger.novels?.[novelId]?.lastSyncedContentPath;
+  const currentLedger = ledger || await getLatestSyncLedger(userId);
+  const lastPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
+  const previousConflict = await getLatestNovelConflictWarning(userId, novelId);
   let cloudRow = initialRow;
   let base;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -1438,6 +1481,7 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       const error = new Error(detail + (additions.length ?
         ` Đã tải ${additions.length} chương an toàn về máy. Xung đột vẫn chưa được giải quyết.` : ''));
       error.addedFromCloud = additions.length;
+      try { await rememberNovelConflict(userId, novelId); } catch (warningError) { console.warn(warningError); }
       error.novelDiagnostic = createNovelSyncDiagnostic({
         novelId, title: cloudRow?.title ?? newNovel?.title ?? novelId, local, cloudRow, cloud, base, conflicts,
         addedFromCloud: additions.length, source: 'sync_attempt',
@@ -1462,7 +1506,7 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       // Equivalent CRLF/LF text can keep the representation already stored on each side.
       return sameChapterText(chapter, previous) ? { ...chapter, title: previous.title, content: previous.content } : chapter;
     });
-    if (!await applySyncedNovelContent(novelId, local, localMerged, deletedIds)) {
+    if (!await applySyncedNovelContent(novelId, local, localMerged, deletedIds, { keepPending: true })) {
       throw new Error('Nội dung truyện trên máy đã thay đổi trong lúc đồng bộ.');
     }
     const currentDirty = getDirtyNovels()[novelId];
@@ -1474,8 +1518,16 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
     record(currentLedger, novelId, version.content_updated_at);
     currentLedger.novels[novelId].lastSyncedContentPath = version.content_path ?? null;
     if (!cloudRow) currentLedger.novels[novelId].lastSyncedMetaAt = newNovel.updated_at;
-    saveSyncLedger(currentLedger);
+    await saveSyncLedger(currentLedger, userId);
+    if (!await acknowledgeSyncedNovelContent(novelId, localMerged, local)) {
+      throw new Error('Nội dung truyện trên máy đã thay đổi trước khi xác nhận đồng bộ.');
+    }
+    const savedDirty = getDirtyNovels()[novelId];
+    if (dirty?.t !== savedDirty?.t || dirty?.reason !== savedDirty?.reason) {
+      throw new Error('Có thay đổi mới trên máy trong lúc lưu sổ đồng bộ.');
+    }
     clearNovelDirty(novelId);
+    try { await clearNovelConflictWarning(userId, novelId, previousConflict); } catch (warningError) { console.warn(warningError); }
     updateLibraryItem(novelId, { chapterCount: merged.length, totalChapters: merged.length }, { touch: false });
     return { success: true, merged: merged.length, addedFromCloud, addedFromLocal,
       uploaded: Boolean(published), contentUpdatedAt: version.content_updated_at, bytes: published?.bytes };
@@ -1490,14 +1542,20 @@ export function cloudNovelContentChanged(ledger, row) {
       (entry?.lastSyncedContentPath !== undefined || versionedContentName.test(row.content_path || '')));
 }
 
-export async function compareNovelContent(client, userId, cloudRow, localChapters) {
+export async function compareNovelContent(client, userId, cloudRow, localChapters, localDeletions = []) {
   const { chapters, deletions } = await downloadVerifiedNovelContent(client, userId, cloudRow);
+  if (!sameContentVersion(cloudRow, await fetchNovelContentRow(client, userId, cloudRow.id))) {
+    throw new Error('Phiên bản Cloud đã thay đổi trong lúc quét.');
+  }
+  const sameDeletions = (await Promise.all(localDeletions.map(async item =>
+    deletions.get(item.id) === await chapterFingerprint(item)))).every(Boolean);
   const cloudById = new Map(chapters.map(chapter => [chapter.id, chapter]));
   return {
     cloudCount: chapters.length,
-    differs: localChapters.length !== chapters.length || localChapters.some(chapter =>
+    differs: !sameDeletions || localChapters.length !== chapters.length || localChapters.some(chapter =>
       deletions.has(chapter.id) || !cloudById.has(chapter.id) ||
-      !sameChapter(chapter, cloudById.get(chapter.id), { ignoreLineEndings: true })),
+      (!sameChapterText(chapter, cloudById.get(chapter.id)) || chapter.order !== cloudById.get(chapter.id).order ||
+        Boolean(chapter.isExtra) !== Boolean(cloudById.get(chapter.id).isExtra))),
   };
 }
 
@@ -1542,7 +1600,7 @@ export async function resyncNovel(novelId, options = {}) {
 
     // 1. Lấy thông tin truyện từ Cloud
     const cloudRow = await fetchNovelContentRow(client, userId, novelId);
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
 
     // 2. Nếu Cloud chưa có truyện này -> Đẩy từ local lên
     if (!cloudRow) {
@@ -1552,7 +1610,7 @@ export async function resyncNovel(novelId, options = {}) {
       }
       refreshSyncLock();
       const pushRes = await pushNovelToCloud(client, userId, novelId, localItem, ledger);
-      saveSyncLedger(ledger);
+      await saveSyncLedger(ledger, userId);
       if (pushRes.uploaded) notifyOtherDevices(['content', 'library']);
       return {
         success: true,
@@ -1651,7 +1709,7 @@ export async function syncNovelMetadata(supabase, userId, novelId, localItem, cl
   const sourceApplied = await syncNovelSourceMetadata(supabase, userId, cloudRow, options);
   const localMetaUpdatedAt = localItem?.updatedAt || 0;
   const cloudMetaUpdatedAt = cloudRow?.updated_at || 0;
-  const currentLedger = ledger || getSyncLedger();
+  const currentLedger = ledger || await getLatestSyncLedger(userId);
   if (!currentLedger.novels) currentLedger.novels = {};
   if (!currentLedger.novels[novelId]) currentLedger.novels[novelId] = {};
 
@@ -1754,7 +1812,7 @@ export async function performSync(supabase, {
     }
 
     const userId = session.user.id;
-    const ledger = getSyncLedger();
+    const ledger = await getLatestSyncLedger(userId);
     const dirty = getDirtyNovels();
     const tombstones = getTombstones();
     const localLibrary = getLibrary({ includeHidden: true });
@@ -1970,7 +2028,7 @@ export async function performSync(supabase, {
     }
 
     // LƯU SỔ ĐỒNG BỘ NGAY SAU GIAI ĐOẠN NHẸ
-    saveSyncLedger(ledger);
+    await saveSyncLedger(ledger, userId);
     logSyncEvent({
       level: 'info',
       src: 'manual',
@@ -2163,7 +2221,7 @@ export async function performSync(supabase, {
           refreshSyncLock();
           pulledNovels++;
           newlyPulledNovels.push(item.novelId);
-          saveSyncLedger(ledger);
+          await saveSyncLedger(ledger, userId);
           logSyncEvent({
             level: 'info',
             src: 'manual',
@@ -2255,6 +2313,7 @@ export async function performSync(supabase, {
     const isAllSuccess = errors.length === 0;
     if (isAllSuccess) {
       ledger.lastSyncedAt = Date.now();
+      await saveSyncLedger(ledger, userId);
       recordSyncSuccess();
       setSyncStatus({ state: 'idle', message: 'Đã đồng bộ', lastSyncedAt: ledger.lastSyncedAt });
       logSyncEvent({
@@ -2275,8 +2334,8 @@ export async function performSync(supabase, {
         msg: errors[0],
         ms: Date.now() - syncStartTime,
       });
+      await saveSyncLedger(ledger, userId);
     }
-    saveSyncLedger(ledger);
 
     // Phát tín hiệu Realtime nếu có dữ liệu vừa được đẩy lên cloud
     const pushedScopes = new Set();
@@ -2321,4 +2380,61 @@ export async function performSync(supabase, {
   } finally {
     releaseSyncLock();
   }
+}
+
+export async function scanNovelContentMismatches(client, userId, library) {
+  let cloud;
+  let listError = null;
+  if (library.length) {
+    try {
+      const { data, error } = await client.from('novels')
+        .select('id, title, chapter_count, content_path, content_updated_at, deleted_at')
+        .eq('user_id', userId);
+      if (error || !Array.isArray(data)) throw error ?? new Error('Không đọc được danh sách truyện Cloud.');
+      cloud = new Map(data.map(row => [row.id, row]));
+    } catch (error) {
+      listError = typeof error?.message === 'string' ? error.message : 'Không đọc được danh sách truyện Cloud.';
+    }
+  }
+
+  const items = [];
+  for (const item of library) {
+    const warning = await getLatestNovelConflictWarning(userId, item.id);
+    const remote = cloud?.get(item.id);
+    const result = {
+      novelId: item.id, title: item.title || remote?.title || item.id, hidden: Boolean(item.isHidden),
+      localCount: null, cloudCount: null, status: 'error', errorMsg: listError, warning: Boolean(warning),
+    };
+    items.push(result);
+    if (listError) continue;
+    if (!remote || remote.deleted_at) {
+      result.status = 'skipped';
+      result.errorMsg = remote ? 'Truyện đã xóa mềm trên Cloud.' : 'Chưa có bản truyện trên Cloud.';
+      continue;
+    }
+
+    try {
+      const before = await getNovelContentSnapshot(item.id);
+      const compared = await compareNovelContent(client, userId, remote, before.chapters, before.deletions);
+      const after = await getNovelContentSnapshot(item.id);
+      if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('Bản trên máy đã thay đổi trong lúc quét.');
+      result.localCount = before.chapters.length;
+      result.cloudCount = compared.cloudCount;
+      result.status = result.localCount !== result.cloudCount ? 'count' : compared.differs ? 'content' : 'matched';
+      if (result.status === 'matched' && warning) {
+        await clearNovelConflictWarning(userId, item.id, warning);
+        result.warning = Boolean(await getLatestNovelConflictWarning(userId, item.id));
+      }
+    } catch (error) {
+      result.errorMsg = error.message;
+      result.status = 'error';
+    }
+  }
+  const totals = { total: items.length, checked: 0, matched: 0, count: 0, content: 0, skipped: 0, error: 0, warning: 0 };
+  for (const item of items) {
+    totals[item.status]++;
+    if (['matched', 'count', 'content'].includes(item.status)) totals.checked++;
+    if (item.warning) totals.warning++;
+  }
+  return { items, totals, listError };
 }
