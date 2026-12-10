@@ -24,6 +24,7 @@ import {
   getLastSyncSuccessAt,
 } from '../lib/sync/syncLog.js';
 import styles from './SyncPage.module.css';
+import NovelSyncDiagnostic from './NovelSyncDiagnostic.jsx';
 
 export default function SyncPage() {
   const [session, setSession] = useState(null);
@@ -44,7 +45,8 @@ export default function SyncPage() {
   // Diagnostics: Mismatched novels
   const [mismatchedNovels, setMismatchedNovels] = useState([]);
   const [isScanningMismatches, setIsScanningMismatches] = useState(false);
-  const [hasScannedMismatches, setHasScannedMismatches] = useState(false);
+  const [mismatchScanUserId, setMismatchScanUserId] = useState(null);
+  const hasScannedMismatches = Boolean(session?.user && mismatchScanUserId === session.user.id);
 
   const scanNovelMismatches = async () => {
     if (!session?.user) return;
@@ -53,7 +55,7 @@ export default function SyncPage() {
       const library = getLibrary();
       if (!library || library.length === 0) {
         setMismatchedNovels([]);
-        setHasScannedMismatches(true);
+        setMismatchScanUserId(session.user.id);
         return;
       }
 
@@ -94,7 +96,7 @@ export default function SyncPage() {
         }
       }
       setMismatchedNovels(results);
-      setHasScannedMismatches(true);
+      setMismatchScanUserId(session.user.id);
     } catch (err) {
       console.warn('Lỗi quét kiểm tra độ lệch:', err);
     } finally {
@@ -103,7 +105,8 @@ export default function SyncPage() {
   };
 
   const handleResyncSingleNovel = async (novelId) => {
-    setMismatchedNovels(prev => prev.map(n => n.novelId === novelId ? { ...n, status: 'resyncing', errorMsg: null } : n));
+    setMismatchedNovels(prev => prev.map(n => n.novelId === novelId ?
+      { ...n, status: 'resyncing', errorMsg: null, novelDiagnostic: null } : n));
     try {
       const res = await resyncNovel(novelId, { supabase, userId: session.user.id });
       if (res.success) {
@@ -118,6 +121,8 @@ export default function SyncPage() {
           ...n,
           status: 'error',
           errorMsg: res.error || 'Gộp thất bại',
+          novelDiagnostic: res.novelDiagnostic,
+          localCount: res.novelDiagnostic?.localCount ?? n.localCount,
         } : n));
       }
     } catch (err) {
@@ -309,7 +314,7 @@ export default function SyncPage() {
         return;
       }
 
-      setSyncResult(res);
+      setSyncResult({ ...res, syncUserId: session?.user?.id });
       setLastSyncedAt(res.lastSyncedAt);
 
       if (res.success) {
@@ -665,7 +670,7 @@ export default function SyncPage() {
           )}
 
           {/* Result summary */}
-          {syncResult && (
+          {session?.user && syncResult?.syncUserId === session.user.id && (
             <div style={{ marginTop: '20px' }}>
               <div className={styles.cardTitle} style={{ fontSize: '1rem', color: syncResult.success ? '#38bdf8' : '#f87171' }}>
                 {syncResult.success ? <><Icon name="check-circle" size={18} /> Kết quả đồng bộ:</> : <><Icon name="alert-triangle" size={18} /> Đồng bộ chưa hoàn tất (có lỗi xảy ra):</>}
@@ -701,9 +706,13 @@ export default function SyncPage() {
 
               {syncResult.errors?.length > 0 && (
                 <ul className={styles.errorList}>
-                  {syncResult.errors.map((err, idx) => (
-                    <li key={idx}>{err}</li>
-                  ))}
+                  {syncResult.errors.map((err, idx) => {
+                    const info = syncResult.novelInspections?.find(item => item.errorIndex === idx);
+                    return <li key={idx}>{err}
+                      {session?.user && info && <NovelSyncDiagnostic key={session.user.id} client={supabase}
+                        userId={session.user.id} novelId={info.novelId} title={info.title} report={info.report} />}
+                    </li>;
+                  })}
                 </ul>
               )}
 
@@ -793,7 +802,7 @@ export default function SyncPage() {
               </button>
             </div>
             <p style={{ fontSize: '0.82rem', color: '#94a3b8', margin: '0 0 10px 0', lineHeight: 1.5 }}>
-              Tự động đối chiếu số chương thực tế trong máy với Cloud. Nếu truyện từng bị ghi đè nhầm hoặc kẹt bản nháp, nhấn "Gộp ngay" để hợp nhất đầy đủ cả hai bên mà không mất chương nào.
+              Quét để đối chiếu nội dung trong máy với Cloud. Bạn có thể xem chi tiết chỉ đọc trước khi quyết định gộp.
             </p>
 
             {hasScannedMismatches && mismatchedNovels.length === 0 && (
@@ -802,7 +811,7 @@ export default function SyncPage() {
               </div>
             )}
 
-            {mismatchedNovels.length > 0 && (
+            {hasScannedMismatches && mismatchedNovels.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
                 {mismatchedNovels.map((item) => (
                   <div
@@ -855,6 +864,9 @@ export default function SyncPage() {
                         </button>
                       )}
                     </div>
+                    {item.status !== 'resyncing' && item.status !== 'done' &&
+                      <NovelSyncDiagnostic key={session.user.id} client={supabase} userId={session.user.id}
+                        novelId={item.novelId} title={item.title} report={item.novelDiagnostic} />}
                   </div>
                 ))}
               </div>

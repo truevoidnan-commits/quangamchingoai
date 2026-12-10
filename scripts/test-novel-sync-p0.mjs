@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mockPublishNovelContent } from './fixtures/novel-content-rpc.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createServer as createViteServer } from 'vite';
 
@@ -13,6 +14,7 @@ const chapters = Array.from({ length: 2190 }, (_, order) => ({
   content: `Original text ${order + 1}`, updatedAt: 1000,
 }));
 let row, objects, trace, downloadError, metadataError, onDownload, onStaged, beforePublish, enforceLegacyGuard;
+let baseReadErrors, otherRows, cloudProgress, cloudCultivation;
 function reset() {
   row = { id: novelId, user_id: userId, title: 'P0 novel', chapter_count: 2190,
     content_path: path, content_updated_at: 2000, updated_at: 2000, deleted_at: null };
@@ -21,6 +23,10 @@ function reset() {
   downloadError = metadataError = false;
   onDownload = onStaged = beforePublish = null;
   enforceLegacyGuard = false;
+  baseReadErrors = new Map();
+  otherRows = [];
+  cloudProgress = [];
+  cloudCultivation = null;
 }
 reset();
 
@@ -34,6 +40,8 @@ const vite = await createViteServer({
     load(id) {
       if (id !== '/p0-sync-page.js') return;
       return `
+        import '/src/styles/globals.css';
+        import '/src/styles/animations.css';
         import { createElement } from 'react';
         import { createRoot } from 'react-dom/client';
         import { MemoryRouter } from 'react-router-dom';
@@ -56,16 +64,22 @@ const readCloud = () => {
 };
 function storeVersion(payload, publish = true) {
   const bytes = gzipSync(JSON.stringify(payload));
-  const hash = createHash('sha256').update(bytes).digest('hex');
-  const key = `${userId}/${novelId}.${randomUUID()}.${hash}.json.gz`;
-  objects.set(key, bytes);
+  const key = storeVersionBytes(bytes);
   if (publish) row = { ...row, content_path: key, chapter_count: (payload.chapters || payload).length,
     content_updated_at: row.content_updated_at + 100 };
   return key;
 }
 
+function storeVersionBytes(bytes) {
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const key = `${userId}/${novelId}.${randomUUID()}.${hash}.json.gz`;
+  objects.set(key, bytes);
+  return key;
+}
+
 async function device(name, mobile) {
   const context = await browser.newContext({ isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
+  context.setDefaultTimeout(12000);
   await context.addInitScript(() => {
     window.__SUPABASE_URL__ = 'https://p0-cloud.invalid';
     window.__SUPABASE_ANON_KEY__ = 'p0-fixture-key';
@@ -77,10 +91,11 @@ async function device(name, mobile) {
     const url = new URL(request.url());
     if (url.origin === origin) {
       if (url.pathname === '/fixture') {
-        return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Novel sync fixture</title>' });
+        return route.fulfill({ contentType: 'text/html',
+          body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Novel sync fixture</title>' });
       }
       try {
-        const module = await vite.transformRequest(url.pathname + url.search);
+        const module = await vite.transformRequest(decodeURI(url.pathname) + url.search);
         if (module) return route.fulfill({ contentType: 'text/javascript', body: module.code });
       } catch (error) {
         console.error(url.pathname, error.message);
@@ -97,6 +112,9 @@ async function device(name, mobile) {
       const key = url.pathname.split('/novels/').at(-1);
       if (method === 'GET') {
         trace.push([name, 'download', key]);
+        const failure = baseReadErrors.get(key);
+        if (failure === 'network') return route.abort('internetdisconnected');
+        if (failure) return json({ statusCode: failure, message: 'Fixture read failed' }, failure);
         if (downloadError) return json({ statusCode: 500, message: 'Injected download failure' }, 500);
         const snapshot = objects.get(key);
         await onDownload?.(name);
@@ -137,7 +155,9 @@ async function device(name, mobile) {
       if (method === 'GET') {
         trace.push([name, 'metadata read', row?.chapter_count, row?.content_updated_at]);
         const filter = url.searchParams.get('deleted_at');
-        return json(!row || filter === 'not.is.null' ? [] : [row]);
+        const match = url.searchParams.get('id');
+        return json(filter === 'not.is.null' ? [] : [row, ...otherRows]
+          .filter(item => item && (!match || match === `eq.${item.id}`)));
       }
       const update = request.postDataJSON();
       trace.push([name, 'metadata write', update.chapter_count ?? null, update.content_updated_at ?? null]);
@@ -157,6 +177,14 @@ async function device(name, mobile) {
       }
       row = { ...row, ...update };
       return json([row]);
+    }
+    if (url.pathname === '/rest/v1/progress' && method === 'GET') {
+      trace.push([name, 'progress read']);
+      return json(cloudProgress);
+    }
+    if (url.pathname === '/rest/v1/cultivation' && method === 'GET') {
+      trace.push([name, 'cultivation read']);
+      return json(cloudCultivation);
     }
     if (url.pathname.startsWith('/rest/v1/')) {
       return json(request.headers().accept?.includes('vnd.pgrst.object') ? null : []);
@@ -197,6 +225,12 @@ async function device(name, mobile) {
         return sync.resyncNovel(novelId, { supabase, userId });
       } else if (action === 'compare') {
         return sync.compareNovelContent(supabase, userId, input.row, await db.getChapters(novelId));
+      } else if (action === 'inspect') {
+        return sync.inspectNovelSync(supabase, userId, novelId, 'P0 novel');
+      } else if (action === 'device-state') {
+        const cultivation = await import('/src/lib/cultivation.js');
+        return { localStorage: { ...localStorage }, otherChapters: await db.getChapters('other-novel'),
+          progress: storage.getReadingProgress('other-novel'), cultivation: cultivation.getCultivationState() };
       } else if (action === 'metadata') {
         return auto.quickPushLibraryMetadata(supabase);
       } else if (action === 'delete') {
@@ -217,7 +251,10 @@ async function device(name, mobile) {
         const { error } = await supabase.from('novels').update(input).eq('user_id', userId).eq('id', novelId);
         return { success: !error };
       } else if (action === 'open-sync-page') {
-        supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });
+        supabase.auth.onAuthStateChange = notify => {
+          window.fixtureChangeAccount = id => notify('SIGNED_IN', { user: { id } });
+          return { data: { subscription: { unsubscribe() {} } } };
+        };
         const { mount } = await import('/p0-sync-page.js');
         mount();
       } else if (action === 'local') {
@@ -311,6 +348,138 @@ try {
     await b.page.getByText(/Lỗi giải nén nội dung truyện từ Cloud/).waitFor({ timeout: 5000 });
     assert.equal(await b.page.getByText('Tất cả truyện trong Thư viện đều khớp số chương với Cloud!').count(), 0);
     assert.equal(trace.some(event => event[1] === 'upload'), false);
+  }, { chapters });
+  await scenario('diagnostic separates missing, inaccessible, broken and valid historical snapshots', async (_a, b) => {
+    const secretText = 'LOCAL_CHAPTER_BODY_MUST_NOT_EXPORT';
+    const local = [{ ...chapters[0], content: secretText, updatedAt: 3100 }, ...chapters.slice(1)];
+    storeVersion([{ ...chapters[0], content: 'CLOUD_CHAPTER_BODY_MUST_NOT_EXPORT', updatedAt: 3200 }, ...chapters.slice(1)]);
+    const absent = storeVersion(chapters, false);
+    objects.delete(absent);
+    const forbidden = storeVersion(chapters, false);
+    baseReadErrors.set(forbidden, 403);
+    const offline = storeVersion(chapters, false);
+    baseReadErrors.set(offline, 'network');
+    const badHash = storeVersion(chapters, false);
+    objects.set(badHash, gzipSync(JSON.stringify(local)));
+    const bytes = storeVersionBytes(Buffer.from('not gzip'));
+    const malformed = storeVersionBytes(gzipSync('not json'));
+    const wrongChapter = storeVersion([chapters[0], chapters[0]], false);
+    const tombstone = storeVersion({ format: 1, chapters, deletions: [['missing-id', 'bad hash']] }, false);
+    const validMissing = storeVersion(chapters.slice(1), false);
+    const validConflict = storeVersion(chapters, false);
+    for (const [base, status, reason = status] of [
+      [undefined, 'missing_path'], [path, 'legacy_path'], ['outside/file.json.gz', 'invalid_path'],
+      [absent, 'file_not_found'], [forbidden, 'access_denied'], [offline, 'network_error'],
+      [badHash, 'checksum_mismatch'], [bytes, 'decompression_failed'], [malformed, 'invalid_payload'],
+      [wrongChapter, 'invalid_payload'], [tombstone, 'invalid_tombstone'],
+      [validMissing, 'verified', 'base_chapter_missing'], [validConflict, 'verified', 'edit'],
+    ]) {
+      await b.call('seed', { chapters: local, base, dirty: 'chapter_edit' });
+      const before = await b.call('local');
+      const state = await b.call('device-state');
+      const offset = trace.length;
+      const report = await b.call('inspect');
+      assert.equal(report.baseStatus, status, JSON.stringify(report));
+      assert.equal(report.conflictCount, 1);
+      assert.deepEqual(report.chapters[0], { id: chapters[0].id, reason,
+        local: { title: chapters[0].title, order: 0, updatedAt: 3100 },
+        cloud: { title: chapters[0].title, order: 0, updatedAt: 3200 }, localDeleted: false, cloudDeleted: false });
+      assert.doesNotMatch(JSON.stringify(report), /CHAPTER_BODY_MUST_NOT_EXPORT|p0-fixture-key|p0-user\//);
+      assert.deepEqual(await b.call('local'), before);
+      assert.deepEqual(await b.call('device-state'), state);
+      assert.ok(trace.slice(offset).every(event => ['download', 'metadata read'].includes(event[1])));
+    }
+  }, { chapters });
+
+  await scenario('SyncPage opens and exports the read-only report after reload', async (a, b) => {
+    const missing = storeVersion(chapters, false);
+    objects.delete(missing);
+    const observed = Date.UTC(2026, 11, 10, 14);
+    storeVersion([{ ...chapters[0], content: 'Fixture Cloud conflict', updatedAt: observed }, ...chapters.slice(1)]);
+    row.content_updated_at = observed;
+    const deviceChapters = [{ ...chapters[0], updatedAt: observed - 3600000 }, ...chapters.slice(1)];
+    for (const [device, size] of [[a, 'desktop'], [b, 'mobile']]) {
+      await device.call('seed', { chapters: deviceChapters, base: missing });
+      await device.reload();
+      if (size === 'mobile') await device.page.setViewportSize({ width: 390, height: 844 });
+      await device.call('open-sync-page');
+      await device.page.getByRole('button', { name: 'Quét kiểm tra độ lệch' }).click();
+      await device.page.getByRole('button', { name: 'Xem chi tiết đồng bộ' }).click();
+      await device.page.getByRole('heading', { name: 'P0 novel', exact: true }).waitFor();
+      await device.page.getByText('Chapter ID chapter-1', { exact: true }).waitFor();
+      await device.page.getByText('Không tìm thấy tệp', { exact: true }).first().waitFor();
+      if (size === 'mobile') {
+        await device.page.evaluate(() => {
+          Object.defineProperty(navigator, 'canShare', { configurable: true, value: ({ files }) => files?.length === 1 });
+          Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ files }) => {
+            window.fixtureSharedFile = { name: files[0].name, report: JSON.parse(await files[0].text()) };
+          } });
+        });
+      }
+      const download = size === 'desktop' ? device.page.waitForEvent('download') : null;
+      await device.page.getByRole('button', { name: 'Xuất báo cáo JSON' }).click();
+      let report;
+      if (download) {
+        report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+      } else {
+        await device.page.waitForFunction(() => window.fixtureSharedFile);
+        const shared = await device.page.evaluate(() => window.fixtureSharedFile);
+        assert.equal(shared.name, 'chan-doan-dong-bo.json');
+        report = shared.report;
+      }
+      assert.equal(report.chapters[0].id, chapters[0].id);
+      assert.equal(report.protection.cloudPublished, false);
+      assert.doesNotMatch(JSON.stringify(report), /Fixture Cloud conflict|Original text|p0-fixture-key/);
+      if (process.env.NOVEL_DIAGNOSTIC_PREVIEW) {
+        const card = device.page.locator('[class*="_novelDiagnostic_"]').filter({
+          has: device.page.getByRole('button', { name: 'Xuất báo cáo JSON' }),
+        });
+        await card.screenshot({ path: `${process.env.NOVEL_DIAGNOSTIC_PREVIEW}/sync-diagnostic-${size}.png` });
+      }
+      await device.page.evaluate(() => window.fixtureChangeAccount('fixture-other-account'));
+      await device.page.getByRole('button', { name: 'Xuất báo cáo JSON' }).waitFor({ state: 'hidden' });
+      assert.equal(await device.page.getByText('Chapter ID chapter-1', { exact: true }).count(), 0);
+    }
+    assert.ok(trace.every(event => ['download', 'metadata read'].includes(event[1])));
+  }, { chapters });
+
+  await scenario('a diagnosed conflict does not stop another novel, reading progress or cultivation', async (_a, b) => {
+    storeVersion([{ ...chapters[0], content: 'Cloud conflict' }, ...chapters.slice(1)]);
+    await b.call('seed', { chapters, dirty: 'chapter_edit' });
+    const other = { id: 'other-chapter', novelId: 'other-novel', order: 0, title: 'Other chapter',
+      content: 'Independent novel content', updatedAt: 3000 };
+    const otherPath = `${userId}/other-novel.json.gz`;
+    objects.set(otherPath, gzipSync(JSON.stringify([other])));
+    otherRows.push({ ...row, id: other.novelId, title: 'Other novel', content_path: otherPath, chapter_count: 1 });
+    cloudProgress.push({ novel_id: other.novelId, updated_at: 3000, data: { chapterId: other.id } });
+    const before = (await b.call('device-state')).cultivation;
+    cloudCultivation = { rev: 2, updated_at: 3200, state: { ...before } };
+    const result = await b.call('manual');
+    assert.equal(result.success, false);
+    assert.equal(result.pulledNovels, 1);
+    assert.equal(result.pushedNovels, 0);
+    assert.ok(result.progressPulled > 0);
+    assert.equal(result.cultivationUpdatedFromCloud, true);
+    assert.equal(result.novelInspections[0].report.chapters[0].reason, 'missing_path');
+    const after = await b.call('device-state');
+    assert.deepEqual(after.otherChapters, [other]);
+    assert.equal(after.progress.chapterId, other.id);
+    assert.equal(after.cultivation._rev, 2);
+    assert.ok(trace.some(event => event[1] === 'cultivation read'));
+  }, { chapters });
+
+  await scenario('verified base combines edits on different chapter IDs', async (_a, b) => {
+    const base = storeVersion(chapters, false);
+    const cloudEdit = { ...chapters[1], content: 'Cloud chapter 2 edit' };
+    const phoneEdit = { ...chapters[0], content: 'Phone chapter 1 edit' };
+    storeVersion([chapters[0], cloudEdit, ...chapters.slice(2)]);
+    await b.call('seed', { chapters, base });
+    await b.call('edit', { chapter: phoneEdit });
+    assert.equal((await b.call('inspect')).conflictCount, 0);
+    assert.equal((await b.call('merge')).success, true);
+    const expected = [phoneEdit, cloudEdit, ...chapters.slice(2)];
+    assert.deepEqual(readCloud(), expected);
+    assert.deepEqual((await b.call('local')).chapters, expected);
   }, { chapters });
   await scenario('auto: pull from the path published in Cloud metadata', async (_a, b) => {
     const publishedPath = `${userId}/published-content.json.gz`;
