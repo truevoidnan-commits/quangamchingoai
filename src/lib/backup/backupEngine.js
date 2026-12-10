@@ -422,7 +422,10 @@ export async function createBackupData(options = {}, onProgress = null) {
 /**
  * Tải file hoặc chia sẻ trên thiết bị di động
  */
-export async function downloadOrShareBackupFile(blob, filename) {
+export async function downloadOrShareBackupFile(blob, filename, {
+  title = 'Thiên Cơ Lâu - Sao Lưu Dữ Liệu',
+  text = `Bản sao lưu Thiên Cơ Lâu: ${filename}`,
+} = {}) {
   if (typeof window === 'undefined' || !blob) return { downloaded: false };
 
   // Trên thiết bị di động hỗ trợ Web Share API với tệp
@@ -432,8 +435,8 @@ export async function downloadOrShareBackupFile(blob, filename) {
       if (navigator.canShare({ files: [file] })) {
         await navigator.share({
           files: [file],
-          title: 'Thiên Cơ Lâu - Sao Lưu Dữ Liệu',
-          text: `Bản sao lưu Thiên Cơ Lâu: ${filename}`,
+          title,
+          text,
         });
         return { shared: true };
       }

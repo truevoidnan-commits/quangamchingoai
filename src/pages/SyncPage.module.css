@@ -456,6 +456,62 @@
   font-size: 12.5px;
 }
 
+.novelDiagnostic {
+  margin-top: 8px;
+  flex-basis: 100%;
+  min-width: 0;
+  color: #e2e8f0;
+  overflow-wrap: anywhere;
+}
+
+.novelDiagnostic button {
+  min-height: 44px;
+}
+
+.novelDiagnostic button:focus-visible {
+  outline: 2px solid #f4e3a6;
+  outline-offset: 2px;
+}
+
+.novelDiagnosticBody {
+  margin-top: 12px;
+  border-top: 1px solid rgba(244, 227, 166, 0.24);
+  padding-top: 12px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.novelDiagnosticBody h3,
+.novelDiagnosticBody p {
+  margin: 0 0 8px;
+}
+
+.novelDiagnosticGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+
+.novelDiagnosticGrid dt {
+  color: #cbd5e1;
+}
+
+.novelDiagnosticGrid dd {
+  margin: 0;
+}
+
+.novelDiagnosticChapters {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.novelDiagnosticChapters li {
+  border-top: 1px solid rgba(244, 227, 166, 0.16);
+  padding-top: 8px;
+}
+
 /* Log Accordion */
 .logAccordion {
   margin-top: 20px;

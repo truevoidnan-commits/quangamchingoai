@@ -8,6 +8,7 @@ import { setSyncStatus } from './autoSync.js';
 import { notifyOtherDevices } from './realtimeSignal.js';
 import { supabase } from '../supabaseClient.js';
 import { mergeChapterSets } from './chapterMerge.js';
+import { NovelSnapshotError, snapshotDownloadFailure, createNovelSyncDiagnostic } from './novelSyncDiagnostics.js';
 
 import {
   getSyncLedger,
@@ -1123,7 +1124,7 @@ function validateChapters(chapters, novelId) {
     if (typeof chapter?.id !== 'string' || !chapter.id || ids.has(chapter.id) ||
         chapter.novelId !== novelId || typeof chapter.title !== 'string' ||
         typeof chapter.content !== 'string' || !Number.isFinite(chapter.order)) {
-      throw new Error(`Định danh, thứ tự hoặc nội dung chương không hợp lệ (${novelId}).`);
+      throw new NovelSnapshotError('invalid_payload', `Định danh, thứ tự hoặc nội dung chương không hợp lệ (${novelId}).`);
     }
     ids.add(chapter.id);
   }
@@ -1136,39 +1137,46 @@ async function downloadVerifiedNovelContent(supabase, userId, cloudRow, { histor
   const expectedCount = storedCount == null ? NaN : Number(storedCount);
   const version = contentPath.match(versionedContentName);
   if (historical ? !version : !Number.isSafeInteger(expectedCount) || expectedCount < 0) {
-    throw new Error(`Metadata số chương Cloud không hợp lệ (${novelId}).`);
+    throw new NovelSnapshotError(historical ? 'invalid_path' : 'invalid_payload',
+      `Metadata số chương Cloud không hợp lệ (${novelId}).`);
   }
 
   const { data: blob, error } = await supabase.storage.from(BUCKET_NAME)
     .download(contentPath, {}, { cache: 'no-store' });
   if (error) {
     if (!storedPath && expectedCount === 0 && isStorageNotFoundError(error)) return { chapters: [], deletions: new Map() };
-    throw new Error(`Lỗi tải nội dung Cloud (${contentPath}): ${error.message || error}`);
+    throw new NovelSnapshotError(snapshotDownloadFailure(error),
+      `Lỗi tải nội dung Cloud (${contentPath}): ${error.message || error}`);
   }
-  if (!blob) throw new Error(`Thiếu file nội dung Cloud (${contentPath}).`);
+  if (!blob) throw new NovelSnapshotError('file_not_found', `Thiếu file nội dung Cloud (${contentPath}).`);
   if (version && await sha256(await blob.arrayBuffer()) !== version[2]) {
-    throw new Error(`Checksum nội dung Cloud không khớp (${contentPath}).`);
+    throw new NovelSnapshotError('checksum_mismatch', `Checksum nội dung Cloud không khớp (${contentPath}).`);
   }
   let payload;
   try {
     payload = await decompressChapters(blob, contentPath);
   } catch (cause) {
-    throw new Error(`Lỗi giải nén nội dung truyện từ Cloud (${contentPath}).`, { cause });
+    throw new NovelSnapshotError(cause instanceof SyntaxError ? 'invalid_payload' : 'decompression_failed',
+      `Lỗi giải nén nội dung truyện từ Cloud (${contentPath}).`, { cause });
   }
   const usesDeletions = version && payload?.format === 1 && Array.isArray(payload.deletions);
   const chapters = usesDeletions ? payload.chapters : payload;
   if (!Array.isArray(chapters) || (!historical && chapters.length !== expectedCount)) {
-    throw new Error(`Nội dung Cloud (${contentPath}) có ${chapters?.length ?? '?'} chương, metadata ghi ${expectedCount}.`);
+    throw new NovelSnapshotError(version && payload?.format === 1 && Array.isArray(payload.chapters) && !Array.isArray(payload.deletions)
+      ? 'invalid_tombstone' : 'invalid_payload',
+    `Nội dung Cloud (${contentPath}) có ${chapters?.length ?? '?'} chương, metadata ghi ${expectedCount}.`);
   }
 
   const ids = validateChapters(chapters, novelId);
   const deletions = new Map();
   for (const entry of usesDeletions ? payload.deletions : []) {
-    if (!Array.isArray(entry) || entry.length !== 2) throw new Error('Dữ liệu xóa chương Cloud không hợp lệ.');
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      throw new NovelSnapshotError('invalid_tombstone', 'Dữ liệu xóa chương Cloud không hợp lệ.');
+    }
     const [id, hash] = entry;
     if (typeof id !== 'string' || !id || ids.has(id) || deletions.has(id) ||
         typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) {
-      throw new Error('Định danh hoặc checksum chương đã xóa không hợp lệ.');
+      throw new NovelSnapshotError('invalid_tombstone', 'Định danh hoặc checksum chương đã xóa không hợp lệ.');
     }
     deletions.set(id, hash);
   }
@@ -1210,13 +1218,15 @@ function sameChapterText(first, second) {
 
 async function reconcileChapterDeletions(local, cloud, dirty, conflicts) {
   if (!local.deletions.length && dirty?.reason === 'chapter_delete') {
-    throw new Error('Thiếu định danh của chương đã xóa trước khi đồng bộ.');
+    throw new NovelSnapshotError('missing_deletion_id', 'Thiếu định danh của chương đã xóa trước khi đồng bộ.');
   }
   const deleted = new Map(cloud.deletions);
   const localById = new Map(local.chapters.map(chapter => [chapter.id, chapter]));
   const cloudById = new Map(cloud.chapters.map(chapter => [chapter.id, chapter]));
   for (const entry of local.deletions) {
-    if (localById.has(entry.id)) throw new Error(`Chương đã xóa xuất hiện lại trên máy (${entry.id}).`);
+    if (localById.has(entry.id)) {
+      throw new NovelSnapshotError('invalid_tombstone', `Chương đã xóa xuất hiện lại trên máy (${entry.id}).`);
+    }
     const hash = await chapterFingerprint(entry);
     if (deleted.has(entry.id) && deleted.get(entry.id) !== hash) {
       conflicts.set(entry.id, 'delete');
@@ -1235,13 +1245,16 @@ async function reconcileChapterDeletions(local, cloud, dirty, conflicts) {
 
 async function verifiedChapterBase(client, userId, novelId, path, cloudRow, cloud) {
   const prefix = `${userId}/${novelId}.`;
-  if (!path?.startsWith(prefix) || path.match(versionedContentName)?.index !== prefix.length - 1) return null;
+  if (path == null || path === '') return { status: 'missing_path' };
+  if (path === `${prefix}json.gz` || path === `${prefix}zip`) return { status: 'legacy_path' };
+  if (typeof path !== 'string' || !path.startsWith(prefix) ||
+      path.match(versionedContentName)?.index !== prefix.length - 1) return { status: 'invalid_path' };
   try {
     const base = path === cloudRow?.content_path ? cloud :
       await downloadVerifiedNovelContent(client, userId, { id: novelId, content_path: path }, { historical: true });
-    return new Map(base.chapters.map(chapter => [chapter.id, chapter]));
-  } catch {
-    return null;
+    return { status: 'verified', chapters: new Map(base.chapters.map(chapter => [chapter.id, chapter])) };
+  } catch (error) {
+    return { status: error instanceof NovelSnapshotError ? error.code : snapshotDownloadFailure(error) };
   }
 }
 
@@ -1290,6 +1303,59 @@ function independentCloudChapters(local, cloud, base, conflicts) {
     additions.push({ ...chapter, order });
   }
   return additions;
+}
+
+async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie) {
+  const localIds = new Set(local.chapters.map(chapter => chapter.id));
+  if (['unknown', 'backup_restore', 'snapshot_restore'].includes(dirty?.reason) && !local.deletions.length &&
+      cloud.chapters.some(chapter => !localIds.has(chapter.id))) {
+    throw new NovelSnapshotError('ambiguous_deletion', 'Không đủ thông tin để phân biệt chương thiếu và chương đã xóa trên máy.');
+  }
+  const conflicts = new Map();
+  const deletions = await reconcileChapterDeletions(local, cloud, dirty, conflicts);
+  const retained = cloud.chapters.filter(chapter => !deletions.has(chapter.id));
+  const localRetained = local.chapters.filter(chapter => !deletions.has(chapter.id));
+  const cloudById = new Map(cloud.chapters.map(chapter => [chapter.id, chapter]));
+  const needsBase = localRetained.some(chapter =>
+    cloudById.has(chapter.id) && !sameChapterText(chapter, cloudById.get(chapter.id)));
+  const base = needsBase ? await getBase() : null;
+  const reconciled = reconcileChapterText(localRetained, cloudById, base?.chapters, conflicts);
+  const reconciledById = new Map(reconciled.map(chapter => [chapter.id, chapter]));
+  const result = mergeChapterSets(
+    reconciled, retained.map(chapter => reconciledById.get(chapter.id) ?? chapter), { preferLocalOnTie },
+  );
+  const mergedIds = validateChapters(result.merged, novelId);
+  for (const chapter of [...retained, ...localRetained]) {
+    if (!mergedIds.has(chapter.id)) conflicts.set(chapter.id, 'identity');
+  }
+  return { ...result, conflicts, deletions, retained, localRetained, cloudById };
+}
+
+export async function inspectNovelSync(client, userId, novelId, title) {
+  const details = { novelId, title };
+  try {
+    const lastPath = getSyncLedger().novels?.[novelId]?.lastSyncedContentPath;
+    const dirty = getDirtyNovels()[novelId];
+    details.local = await getNovelContentSnapshot(novelId);
+    validateChapters(details.local.chapters, novelId);
+    details.cloudRow = await fetchNovelContentRow(client, userId, novelId);
+    if (!details.cloudRow || details.cloudRow.deleted_at) {
+      return createNovelSyncDiagnostic({ ...details, issue: 'cloud_unavailable' });
+    }
+    details.cloud = await downloadVerifiedNovelContent(client, userId, details.cloudRow);
+    details.base = await verifiedChapterBase(client, userId, novelId, lastPath, details.cloudRow, details.cloud);
+    const { conflicts } = await analyzeNovelMerge(details.local, details.cloud, novelId, dirty, () => details.base, true);
+    const latest = await fetchNovelContentRow(client, userId, novelId);
+    if (!sameContentVersion(details.cloudRow, latest)) {
+      return createNovelSyncDiagnostic({ ...details, issue: 'snapshot_changed' });
+    }
+    return createNovelSyncDiagnostic({ ...details, conflicts,
+      issue: versionedContentName.test(lastPath || '') && !versionedContentName.test(details.cloudRow.content_path || '')
+        ? 'cloud_reverted' : null });
+  } catch (error) {
+    return createNovelSyncDiagnostic({ ...details,
+      issue: error instanceof NovelSnapshotError ? error.code : snapshotDownloadFailure(error) });
+  }
 }
 
 async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, chapters, deletions) {
@@ -1350,33 +1416,13 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
     const cloud = cloudRow ? await downloadVerifiedNovelContent(client, userId, cloudRow) :
       { chapters: [], deletions: new Map() };
     refreshSyncLock();
-    const localIds = new Set(local.chapters.map(chapter => chapter.id));
-    if (['unknown', 'backup_restore', 'snapshot_restore'].includes(dirty?.reason) && !local.deletions.length &&
-        cloud.chapters.some(chapter => !localIds.has(chapter.id))) {
-      throw new Error('Không đủ thông tin để phân biệt chương thiếu và chương đã xóa trên máy.');
-    }
-    const conflicts = new Map();
-    const deletions = await reconcileChapterDeletions(local, cloud, dirty, conflicts);
-    const retained = cloud.chapters.filter(chapter => !deletions.has(chapter.id));
-    const localRetained = local.chapters.filter(chapter => !deletions.has(chapter.id));
-    const cloudById = new Map(cloud.chapters.map(chapter => [chapter.id, chapter]));
-    if (base === undefined && localRetained.some(chapter =>
-      cloudById.has(chapter.id) && !sameChapterText(chapter, cloudById.get(chapter.id)))) {
-      base = await verifiedChapterBase(client, userId, novelId, lastPath, cloudRow, cloud);
-    }
-    const reconciled = reconcileChapterText(localRetained, cloudById, base, conflicts);
-    const reconciledById = new Map(reconciled.map(chapter => [chapter.id, chapter]));
-    const { merged, addedFromCloud, addedFromLocal } = mergeChapterSets(
-      reconciled, retained.map(chapter => reconciledById.get(chapter.id) ?? chapter), { preferLocalOnTie },
-    );
-    const mergedIds = validateChapters(merged, novelId);
-    for (const chapter of [...retained, ...localRetained]) {
-      if (!mergedIds.has(chapter.id)) conflicts.set(chapter.id, 'identity');
-    }
+    const getBase = async () => (base ??= await verifiedChapterBase(client, userId, novelId, lastPath, cloudRow, cloud));
+    const { merged, addedFromCloud, addedFromLocal, conflicts, deletions, retained, localRetained, cloudById } =
+      await analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie);
     if (conflicts.size) {
-      if (base === undefined) base = await verifiedChapterBase(client, userId, novelId, lastPath, cloudRow, cloud);
+      await getBase();
       if (!sameContentVersion(cloudRow, await fetchNovelContentRow(client, userId, novelId))) continue;
-      const additions = independentCloudChapters(local.chapters, retained, base, conflicts);
+      const additions = independentCloudChapters(local.chapters, retained, base.chapters, conflicts);
       if (additions.length) {
         if (!await applySyncedNovelContent(novelId, local, additions, [], { partial: true })) {
           throw new Error('Nội dung truyện trên máy đã thay đổi trong lúc đồng bộ.');
@@ -1392,6 +1438,10 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       const error = new Error(detail + (additions.length ?
         ` Đã tải ${additions.length} chương an toàn về máy. Xung đột vẫn chưa được giải quyết.` : ''));
       error.addedFromCloud = additions.length;
+      error.novelDiagnostic = createNovelSyncDiagnostic({
+        novelId, title: cloudRow?.title ?? newNovel?.title ?? novelId, local, cloudRow, cloud, base, conflicts,
+        addedFromCloud: additions.length, source: 'sync_attempt',
+      });
       throw error;
     }
     const changed = !cloudRow || deletions.size !== cloud.deletions.size || merged.length !== cloud.chapters.length ||
@@ -1528,7 +1578,8 @@ export async function resyncNovel(novelId, options = {}) {
     };
   } catch (err) {
     console.error(`Lỗi resyncNovel("${novelId}"):`, err);
-    return { success: false, error: err.message || 'Lỗi không xác định khi đồng bộ lại truyện' };
+    return { success: false, error: err.message || 'Lỗi không xác định khi đồng bộ lại truyện',
+      novelDiagnostic: err.novelDiagnostic };
   } finally {
     if (lockAcquired) {
       releaseSyncLock();
@@ -1751,6 +1802,7 @@ export async function performSync(supabase, {
     logSyncEvent({ level: 'info', src: 'manual', evt: 'sync_started' });
 
     const errors = [];
+    const novelInspections = [];
 
     // =========================================================
     // GIAI ĐOẠN 1: VIỆC NHẸ TRƯỚC (Light Phase - percent 0-25%)
@@ -2169,6 +2221,8 @@ export async function performSync(supabase, {
         });
       } catch (err) {
         console.warn(`Lỗi khi xử lý truyện "${novelTitle}":`, err);
+        novelInspections.push({ errorIndex: errors.length, novelId: item.novelId, title: novelTitle,
+          report: err.novelDiagnostic });
         errors.push(`Truyện "${novelTitle}": ${err.message || 'Lỗi không xác định'}`);
       } finally {
         refreshSyncLock();
@@ -2259,6 +2313,7 @@ export async function performSync(supabase, {
       duplicateSkipped,
       localOnlySkipped,
       errors,
+      novelInspections,
       cultivationUpdatedFromCloud: Boolean(cultivationRes?.updatedFromCloud),
       cultivationPushedToCloud: Boolean(cultivationRes?.pushedToCloud),
       lastSyncedAt: ledger.lastSyncedAt || 0,
