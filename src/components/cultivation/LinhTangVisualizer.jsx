@@ -3,15 +3,15 @@ import React, { useState, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useCultivationContext } from '../../context/CultivationContext';
 import { 
-  EXP_PER_THIEN_DAO, 
-  EXP_PER_DI_TIEN_LUU, 
-  THIEN_MENH_PER_THAN_TANG, 
+  getLinhTangCosts,
+  HOA_LO_SPEED_BONUS,
   LIFE_LAMPS 
 } from '../../lib/cultivation';
 import { getLampImageUrl } from '../../lib/artifactIcons';
 import { DAO_ANH_LIST, getDaoAnhElementType } from '../../lib/daoAnhData';
 import { resolveGateArtwork } from './linhTangArtwork';
 import styles from './LinhTangVisualizer.module.css';
+import { getLinhTangFurnaceArt } from './linhTangFurnaceArt';
 import divineRimDesktop from '../../assets/images/linh_tang/divine-gate-rim-desktop.webp';
 import divineRimTablet from '../../assets/images/linh_tang/divine-gate-rim-tablet.webp';
 import divineRimMobile from '../../assets/images/linh_tang/divine-gate-rim-mobile.webp';
@@ -79,12 +79,26 @@ function DivineGateRim() {
   );
 }
 
+function FurnaceBadge({ lampId }) {
+  const { url, effect, accent } = getLinhTangFurnaceArt(lampId);
+  return (
+    <span
+      className={styles.gateFurnace}
+      data-furnace-lamp={lampId}
+      data-furnace-effect={effect}
+      style={{ '--furnace-light': accent }}
+      aria-hidden="true"
+    >
+      <img src={url} alt="" draggable={false} />
+    </span>
+  );
+}
+
 export default function LinhTangVisualizer() {
   const context = useCultivationContext();
   const {
     cultivation,
     initNextLinhTang,
-    attachThienDaoFromInventory,
     convertBiTangToThanTang,
     toggleDiTienLuu,
     assignLampHuyenLo,
@@ -95,7 +109,7 @@ export default function LinhTangVisualizer() {
   const isActualLinhTang = currentRealm === 'linh_tang';
   const linhTangs = cultivation?.linhTangs || [];
   const totalThienMenh = cultivation?.totalThienMenh || 0;
-  const thienDaoPhoiCount = cultivation?.inventoryThienDaoPhoi || 0;
+  const furnaceBonus = Math.round(HOA_LO_SPEED_BONUS * 100);
 
   const [selectedTangId, setSelectedTangId] = useState(null);
   const [initSlotIndex, setInitSlotIndex] = useState(null);
@@ -272,9 +286,12 @@ export default function LinhTangVisualizer() {
             // 2. CỰ TỌA ĐÃ KHAI MỞ
             const isThanTang = tang.type === 'than_tang';
             const isGateOpen = tang.isGateOpen;
-            const percentThienDao = Math.min(100, Math.floor(((tang.exp || 0) / (tang.maxExp || EXP_PER_THIEN_DAO)) * 100));
-            const hasHuyenLo = Boolean(assignedHuyenLo[tang.id]);
-            const assignedLamp = hasHuyenLo ? LIFE_LAMPS.find(l => l.id === assignedHuyenLo[tang.id]) : null;
+            const { maxExp } = getLinhTangCosts(slotNum);
+            const percentThienDao = Math.min(100, Math.floor((tang.exp || 0) / maxExp * 100));
+            const furnaceLampId = assignedHuyenLo[tang.id];
+            const hasHuyenLo = Boolean(furnaceLampId);
+            const assignedLamp = hasHuyenLo ? LIFE_LAMPS.find(l => l.id === furnaceLampId) : null;
+            const furnaceLabel = hasHuyenLo ? `Hỏa Lò: ${assignedLamp?.name || 'Mệnh Đăng'} · +${furnaceBonus}% EXP Dưỡng Đạo` : '';
             const gateArtUrl = resolveGateArtwork(tang, isGateOpen);
             const gateName = cleanName(tang.name);
             const sourceName = cleanName(tang.sourceDaoAnhName).replace(/\s+Đạo Anh$/i, '');
@@ -297,8 +314,8 @@ export default function LinhTangVisualizer() {
                 }}
                 role="button"
                 tabIndex={0}
-                aria-label={`Tòa ${slotNum}: ${cleanName(tang.name)}`}
-                title="Nhấp để vào Tế Đàn quản lý"
+                aria-label={`Tòa ${slotNum}: ${cleanName(tang.name)}${hasHuyenLo ? ` · ${furnaceLabel}` : ''}`}
+                title={furnaceLabel || "Nhấp để vào Tế Đàn quản lý"}
               >
                 {/* VÒM CỔNG TRỜI VĨ ĐẠI */}
                 <div className={`
@@ -326,30 +343,12 @@ export default function LinhTangVisualizer() {
                     )}
                   </div>
 
-                  {/* CỔ ĐỈNH THẦN HỎA LÔ (THIẾT KẾ ĐỈNH ĐỒNG 3 CHÂN UY LỰC, BỎ DÒNG +20%) */}
-                  {hasHuyenLo && (
-                    <div className={styles.sacredFurnacePedestal} title={`Hỏa Lò: ${assignedLamp?.name}`}>
-                      <div className={styles.cauldronFlame}>
-                        <div className={styles.flameOuter} />
-                        <div className={styles.flameCore} />
-                      </div>
-                      <div className={styles.ancientCauldron}>
-                        <div className={styles.cauldronHandleLeft} />
-                        <div className={styles.cauldronHandleRight} />
-                        <div className={styles.cauldronBody} />
-                        <div className={styles.cauldronLegs}>
-                          <span className={styles.leg} />
-                          <span className={styles.legCenter} />
-                          <span className={styles.leg} />
-                        </div>
-                      </div>
-                    </div>
-                  )}
                   {isThanTang && <DivineGateRim />}
                 </div>
 
                 {/* THÔNG TIN CHÂN BỆ ĐÁ (TINH GIẢN, KHÔNG CẮT CHỮ, KHÔNG EMOJI) */}
                 <div className={styles.gateLabelBlock}>
+                  {hasHuyenLo && <FurnaceBadge lampId={furnaceLampId} />}
                   <div className={styles.gateTierIndex}>TÒA {['I', 'II', 'III', 'IV', 'V'][index]}</div>
                   
                   <div 
@@ -420,6 +419,9 @@ export default function LinhTangVisualizer() {
 
       {/* MODAL 2: TẾ ĐÀN QUẢN LÝ CHI TIẾT TÀNG MÔN */}
       {selectedTang && (() => {
+        const { maxExp, maxDiTienLuuExp, maxThanHuyetNhuc } = getLinhTangCosts(selectedTang.id);
+        const gateProgress = Math.min(100, Math.floor((selectedTang.exp || 0) / maxExp * 100));
+        const soulProgress = Math.min(100, Math.floor((selectedTang.diTienLuuExp || 0) / maxDiTienLuuExp * 100));
         const isThanTang = selectedTang.type === 'than_tang';
         const isGateOpen = selectedTang.isGateOpen;
         const gateArtUrl = resolveGateArtwork(selectedTang, isGateOpen);
@@ -458,7 +460,7 @@ export default function LinhTangVisualizer() {
                       <span className={styles.sealIcon}>✦</span>
                       <div>
                         <div className={styles.sealStatusText}>KHAI THIÊN VIÊN MÃN · THIÊN ĐẠO ĐÃ ĐỊNH VỊ</div>
-                        <div className={styles.sealThienDaoName}>Trấn Ngự Bản Nguyên: <strong>{cleanThienDao}</strong></div>
+                        <div className={styles.sealThienDaoName}>Trấn Ngự Bản Nguyên: <strong>{cleanThienDao}</strong> · {maxExp.toLocaleString('vi-VN')} EXP</div>
                       </div>
                     </div>
                     <span className={`${styles.typePill} ${styles.typePillBiTang}`} data-state="complete">
@@ -468,12 +470,12 @@ export default function LinhTangVisualizer() {
                 ) : (
                   (() => {
                     const prevTang = linhTangs.find(t => t.id === selectedTang.id - 1);
-                    const isLockedByPrev = selectedTang.id > 1 && prevTang && !prevTang.isGateOpen;
+                    const isLockedByPrev = selectedTang.id > 1 && !prevTang?.isGateOpen;
 
                     if (isLockedByPrev) {
                       return (
                         <div className={styles.detailCondition}>
-                          TÒA NÀY ĐANG ĐỢI KHẢI MINH: Cần dưỡng hoàn tất mở cổng [<strong>{cleanName(prevTang?.name)}</strong>] (Tòa Thứ {selectedTang.id - 1}) trước khi bồi dưỡng Tòa này!
+                          TÒA NÀY ĐANG ĐỢI KHẢI MINH: Cần dưỡng hoàn tất mở cổng [<strong>{cleanName(prevTang?.name)}</strong>] (Tòa Thứ {selectedTang.id - 1}) trước khi bồi dưỡng Tòa này. Mốc Dưỡng Đạo: {maxExp.toLocaleString('vi-VN')} EXP.
                         </div>
                       );
                     }
@@ -481,36 +483,20 @@ export default function LinhTangVisualizer() {
                     return (
                       <div>
                         <p className={styles.detailDescription}>
-                          Tích lũy Tu Vi Dưỡng Đạo để ủ Thiên Đạo phôi thai, phá phong khai môn:
+                          Tích lũy Tu Vi Dưỡng Đạo để ủ Thiên Đạo, phá phong khai môn:
                         </p>
 
                         <div className={styles.pedestalProgressTrack} style={{ width: '100%', height: 8 }}>
                           <div 
                             className={`${styles.pedestalProgressBar} ${isThanTang ? styles.pedestalProgressBarGold : ''}`}
-                            style={{ width: `${Math.min(100, Math.floor(((selectedTang.exp || 0) / (selectedTang.maxExp || EXP_PER_THIEN_DAO)) * 100))}%` }}
+                            style={{ width: `${gateProgress}%` }}
                           />
                         </div>
                         <div className={styles.detailProgressCaption}>
-                          <span>Tiến độ: {Math.min(100, Math.floor(((selectedTang.exp || 0) / (selectedTang.maxExp || EXP_PER_THIEN_DAO)) * 100))}%</span>
-                          <span>{(selectedTang.exp || 0).toLocaleString()} / {(selectedTang.maxExp || EXP_PER_THIEN_DAO).toLocaleString()} EXP</span>
+                          <span>Tiến độ: {gateProgress}%</span>
+                          <span>{(selectedTang.exp || 0).toLocaleString('vi-VN')} / {maxExp.toLocaleString('vi-VN')} EXP</span>
                         </div>
 
-                        {thienDaoPhoiCount > 0 && (
-                          <div className={styles.altarActionRow}>
-                            <button 
-                              className={styles.goldBtn}
-                              onClick={() => {
-                                try {
-                                  attachThienDaoFromInventory(selectedTang.id);
-                                } catch (e) {
-                                  alert(e.message);
-                                }
-                              }}
-                            >
-                              <Icon name="sparkle" size={14} /> Khảm Nạp 1 Thiên Đạo Phôi (Mở Cổng Tức Thì)
-                            </button>
-                          </div>
-                        )}
                       </div>
                     );
                   })()
@@ -527,17 +513,15 @@ export default function LinhTangVisualizer() {
                   (() => {
                     const lampId = assignedHuyenLo[selectedTang.id];
                     const lamp = LIFE_LAMPS.find(l => l.id === lampId);
-                    const lampThumb = getLampImageUrl(lampId);
+                    const furnaceArt = getLinhTangFurnaceArt(lampId);
 
                     return (
                       <div className={styles.lampActiveCard}>
                         <div className={styles.lampActiveLeft}>
-                          {lampThumb && (
-                            <img src={lampThumb} alt={lamp?.name} className={styles.lampActiveThumb} />
-                          )}
+                          <img src={furnaceArt.url} alt="" className={`${styles.lampActiveThumb} ${styles.activeFurnaceArtwork}`} />
                           <div>
                             <div className={styles.lampActiveName}>{lamp?.name}</div>
-                            <div className={styles.lampActiveDesc}>Linh hỏa bừng sáng nung nấu Bí Tàng, gia tốc luyện đạo</div>
+                            <div className={styles.lampActiveDesc}>+{furnaceBonus}% EXP Dưỡng Đạo tại Tòa này</div>
                           </div>
                         </div>
                         <button 
@@ -598,13 +582,13 @@ export default function LinhTangVisualizer() {
                         Chuyển hóa Bí Tàng sang Thần Tàng · Đồng hóa Thần Khí
                       </div>
                       <div className={styles.convertCardCost}>
-                        Chi phí: <strong>{THIEN_MENH_PER_THAN_TANG.toLocaleString()} Lực Thiên Mệnh</strong> (Hiện có: {(totalThienMenh || 0).toLocaleString()} TM)
+                        Chi phí: <strong>{maxThanHuyetNhuc.toLocaleString('vi-VN')} Lực Thiên Mệnh</strong> (Hiện có: {(totalThienMenh || 0).toLocaleString()} TM)
                       </div>
                     </div>
 
                     <button 
-                      className={`${styles.goldBtn} ${(totalThienMenh || 0) < THIEN_MENH_PER_THAN_TANG ? styles.disabledBtn : ''}`}
-                      disabled={(totalThienMenh || 0) < THIEN_MENH_PER_THAN_TANG}
+                      className={`${styles.goldBtn} ${(totalThienMenh || 0) < maxThanHuyetNhuc ? styles.disabledBtn : ''}`}
+                      disabled={(totalThienMenh || 0) < maxThanHuyetNhuc}
                       onClick={() => {
                         try {
                           convertBiTangToThanTang(selectedTang.id);
@@ -613,8 +597,8 @@ export default function LinhTangVisualizer() {
                         }
                       }}
                     >
-                      {(totalThienMenh || 0) >= THIEN_MENH_PER_THAN_TANG 
-                        ? `Nạp Thần Huyết Nhục (-${THIEN_MENH_PER_THAN_TANG.toLocaleString()} TM)` 
+                      {(totalThienMenh || 0) >= maxThanHuyetNhuc
+                        ? `Nạp Thần Huyết Nhục (-${maxThanHuyetNhuc.toLocaleString('vi-VN')} TM)`
                         : 'Chưa Đủ Thiên Mệnh'}
                     </button>
                   </div>
@@ -634,7 +618,7 @@ export default function LinhTangVisualizer() {
                         <span className={styles.sealIcon}>✦</span>
                         <div>
                           <div className={styles.sealStatusText}>THẦN LINH THÁI THƯỜNG TRỰC ĐÃ GIẢI PHÓNG</div>
-                          <div className={styles.sealThienDaoName}>Thần uy hiển hiện sau lưng, chiến lực tiệm cận Quy Hư</div>
+                          <div className={styles.sealThienDaoName}>Hồn Ti viên mãn · {maxDiTienLuuExp.toLocaleString('vi-VN')} EXP</div>
                         </div>
                       </div>
                       <span className={styles.typePillThanThai}>
@@ -644,12 +628,14 @@ export default function LinhTangVisualizer() {
                   ) : (
                     <div>
                       <p className={styles.detailDescription}>
-                        Bật Dị Tiên Lưu để Tu Vi đọc sách tự động tích lũy dệt Hồn Ti (Mục tiêu: <strong>{EXP_PER_DI_TIEN_LUU.toLocaleString()} EXP</strong>):
+                        Khi bật Dị Tiên Lưu, toàn bộ EXP đọc sách được dùng để dệt Hồn Ti (Mục tiêu: <strong>{maxDiTienLuuExp.toLocaleString('vi-VN')} EXP</strong>):
                       </p>
 
                       <div className={styles.altarActionRow}>
                         <button 
                           className={selectedTang.isNurturingDiTienLuu ? styles.dangerBtn : styles.primaryBtn}
+                          disabled={!isGateOpen}
+                          title={!isGateOpen ? 'Cần mở Tàng Môn trước khi dệt Hồn Ti.' : undefined}
                           onClick={() => toggleDiTienLuu(selectedTang.id)}
                         >
                           {selectedTang.isNurturingDiTienLuu ? 'Tạm Dừng Dị Tiên Lưu' : 'Bật Tích Lũy Dị Tiên Lưu'}
@@ -660,12 +646,12 @@ export default function LinhTangVisualizer() {
                       <div className={styles.pedestalProgressTrack} style={{ width: '100%', height: 8, marginTop: 14 }}>
                         <div 
                           className={`${styles.pedestalProgressBar} ${styles.pedestalProgressBarGold}`} 
-                          style={{ width: `${Math.min(100, Math.floor(((selectedTang.diTienLuuExp || 0) / (selectedTang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU)) * 100))}%` }}
+                          style={{ width: `${soulProgress}%` }}
                         />
                       </div>
                       <div className={styles.detailProgressCaption}>
-                        <span>Tiến độ Hồn Ti: {Math.min(100, Math.floor(((selectedTang.diTienLuuExp || 0) / (selectedTang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU)) * 100))}%</span>
-                        <span>{(selectedTang.diTienLuuExp || 0).toLocaleString()} / {(selectedTang.maxDiTienLuuExp || EXP_PER_DI_TIEN_LUU).toLocaleString()} EXP</span>
+                        <span>Tiến độ Hồn Ti: {soulProgress}%</span>
+                        <span>{(selectedTang.diTienLuuExp || 0).toLocaleString('vi-VN')} / {maxDiTienLuuExp.toLocaleString('vi-VN')} EXP</span>
                       </div>
                     </div>
                   )}

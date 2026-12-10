@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   getCultivationState,
+  getCultivationKey,
   saveCultivationState,
   clearUnreadDrops,
   addReadingProgress,
@@ -26,7 +27,6 @@ import {
   breakthroughToLinhTang,
   assignDaoAnhToLinhTang,
   initNextLinhTang,
-  attachThienDaoFromInventory,
   convertBiTangToThanTang,
   toggleDiTienLuu,
   assignLampHuyenLo,
@@ -76,9 +76,6 @@ import {
   getExpForPhapKhieuIndex,
   KIM_DAN_PALACE_COSTS,
   getPalaceCost,
-  EXP_PER_THIEN_DAO,
-  EXP_PER_DI_TIEN_LUU,
-  THIEN_MENH_PER_THAN_TANG,
   HOA_LO_SPEED_BONUS,
   MAX_LINH_TANG_SLOTS,
 } from '../lib/cultivation';
@@ -88,34 +85,39 @@ export function useCultivation() {
 
   useEffect(() => {
     const handleUpdate = (e) => {
-      if (e.detail && !e.detail.linhTangSuspended) {
+      if (e.detail && e.detail.realm !== 'linh_tang' && !e.detail.linhTangSuspended && !e.detail.linhTangRebirthId) {
         setCultivation({ ...e.detail });
       } else {
         setCultivation(getCultivationState());
       }
     };
 
+    const handleStorage = event => {
+      if (event.key !== getCultivationKey('state')) return;
+      const next = getCultivationState();
+      setCultivation(previous => previous.realm === 'linh_tang' || next.realm === 'linh_tang' ? next : previous);
+    };
     window.addEventListener('cultivation_updated', handleUpdate);
-    return () => window.removeEventListener('cultivation_updated', handleUpdate);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('cultivation_updated', handleUpdate);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
-  const activeReadingCycle = useRef(null);
+  const activeReadingCycles = useRef(new Set());
   const gainReadingExp = useCallback((novelId, chapterId, wordCount) => {
     const profile = getActiveProfile();
     const state = getCultivationState(profile);
     if (state.realm === 'linh_tang' || isLinhTangBreakthroughTraining(state)) {
       // The Reader's interval updater can run twice in the same turn under StrictMode.
-      const cycle = activeReadingCycle.current;
-      if (cycle?.profile === profile && cycle.novelId === novelId && cycle.chapterId === chapterId) return null;
-      activeReadingCycle.current = { profile, novelId, chapterId };
-      queueMicrotask(() => { activeReadingCycle.current = null; });
+      const key = JSON.stringify([profile, novelId, chapterId]);
+      const cycles = activeReadingCycles.current;
+      if (cycles.has(key)) return null;
+      cycles.add(key);
+      queueMicrotask(() => cycles.delete(key));
     }
     const res = addReadingProgress(novelId, chapterId, wordCount);
-    if (res.thienDaoEncounter) {
-      window.dispatchEvent(new CustomEvent('thien_dao_encounter', {
-        detail: { ...res.thienDaoEncounter, profile },
-      }));
-    }
     setCultivation({ ...res.state });
     return res;
   }, []);
@@ -263,12 +265,6 @@ export function useCultivation() {
 
   const handleInitNextLinhTang = useCallback((tangIndex, artifactOrName) => {
     const next = initNextLinhTang(tangIndex, artifactOrName);
-    setCultivation({ ...next });
-    return next;
-  }, []);
-
-  const handleAttachThienDaoFromInventory = useCallback((tangIndex) => {
-    const next = attachThienDaoFromInventory(tangIndex);
     setCultivation({ ...next });
     return next;
   }, []);
@@ -430,7 +426,6 @@ export function useCultivation() {
     descendFromLinhTang,
     assignDaoAnhToLinhTang: handleAssignDaoAnhToLinhTang,
     initNextLinhTang: handleInitNextLinhTang,
-    attachThienDaoFromInventory: handleAttachThienDaoFromInventory,
     convertBiTangToThanTang: handleConvertBiTangToThanTang,
     toggleDiTienLuu: handleToggleDiTienLuu,
     assignLampHuyenLo: handleAssignLampHuyenLo,
@@ -474,9 +469,6 @@ export function useCultivation() {
       getExpForPhapKhieuIndex,
       KIM_DAN_PALACE_COSTS,
       getPalaceCost,
-      EXP_PER_THIEN_DAO,
-      EXP_PER_DI_TIEN_LUU,
-      THIEN_MENH_PER_THAN_TANG,
       HOA_LO_SPEED_BONUS,
       MAX_LINH_TANG_SLOTS,
     },
