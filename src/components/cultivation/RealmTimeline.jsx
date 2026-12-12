@@ -1,5 +1,6 @@
 import React from 'react';
 import Icon from '../ui/Icon';
+import { getKimDanPalaces } from './kimDanPalaceView';
 import { useCultivationContext } from '../../context/CultivationContext';
 
 const REALM_DATA = [
@@ -43,14 +44,12 @@ const REALM_DATA = [
     name: 'Kim Đan Kỳ',
     icon: 'crown',
     getDetails: (cultivation) => {
-      const maxCung = cultivation?.maxThienCung || 13;
-      const realized = cultivation?.realizedThienCung || 0;
-      const lampCount = (cultivation?.absorbedLamps || []).length;
-      const selfCount = maxCung - lampCount;
-      const isAll = realized >= selfCount;
+      const palaces = getKimDanPalaces(cultivation);
+      const completed = palaces.filter(palace => palace.real).length;
+      const progress = `${completed}/${palaces.length} Cung Thật`;
       return {
-        completedText: 'Thập Tam Cung · Viên Mãn',
-        currentText: isAll ? 'Đang thai nghén Đạo Anh' : `${realized}/${maxCung} Cung Thật`,
+        completedText: `${progress} · Viên Mãn`,
+        currentText: completed === palaces.length ? `${progress} · Đang thai nghén Đạo Anh` : progress,
         lockedText: 'Thập Tam Thiên Cung',
       };
     },

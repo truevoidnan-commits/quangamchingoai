@@ -23,7 +23,7 @@ const worldNotes = {
   ngu_hanh_dai_dong_thien: 'Năm miền địa hình nối nhau quanh thiên bàn đồng. Rừng, thác nước, dãy khoáng thạch, miệng núi lửa và các tháp gió cùng tồn tại trong một tiểu giới.',
 };
 
-export default function LinhTangOverview({ cultivation, combatPower, totalExp, onCustomize, onDescend }) {
+export default function LinhTangOverview({ cultivation, combatPower, totalExp, onCustomize, onReset, onDescend }) {
   const [atlasOpen, setAtlasOpen] = useState(false);
   const gates = cultivation?.linhTangs || [];
   const openCount = gates.filter(gate => gate.isGateOpen).length;
@@ -37,50 +37,83 @@ export default function LinhTangOverview({ cultivation, combatPower, totalExp, o
   const activeFurnaces = gates.filter(gate => cultivation?.assignedHuyenLo?.[gate.id]).length;
   const trainingEntry = training && catalog.find(entry => matchesSource(training, entry.sourceId));
 
+  const rank = spiritCount === 5 ? 'Bán Bộ Uẩn Thần' : spiritCount > 0 ? `Quy Hư ${spiritCount}` : null;
+  const resetAction = (
+    <button type="button" className={styles.resetAction} onClick={onReset} title="Xóa sạch tu vi, quay về phàm nhân để tu luyện lại từ đầu">
+      <Icon name="skull" size={14} /> Tản Tu Vi
+    </button>
+  );
+
   return (
-    <div className={styles.overview}>
-      <section>
-        <h2><Icon name="planet" size={15} /> Tổng quan</h2>
+    <article className={styles.overview} aria-labelledby="linh-tang-folio-title">
+      <header className={styles.folioHeader}>
+        <h2 id="linh-tang-folio-title">Bí Tàng Huyền Quyển</h2>
+      </header>
+
+      <section aria-label="Tổng quan Linh Tàng">
         <div className={styles.overviewLead}>
-          <div><strong>{openCount}<small> / 5</small></strong><span>Tàng Môn đã mở</span></div>
-          <div className={styles.gateMarks} aria-hidden="true">
-            {Array.from({ length: 5 }, (_, index) => (
-              <span key={index} data-open={Boolean(gates.find(gate => gate.id === index + 1)?.isGateOpen)} />
-            ))}
-          </div>
+          <span>Tàng Môn đã mở</span>
+          <strong>{openCount}<small> / 5</small></strong>
         </div>
+        <ol className={styles.gateMarks} aria-label="Tiến trình năm Tàng Môn">
+          {Array.from({ length: 5 }, (_, index) => {
+            const id = index + 1;
+            const gate = gates.find(item => item.id === id);
+            const open = Boolean(gate?.isGateOpen);
+            const complete = open && gate.type === 'than_tang' && gate.isThanLinhThai;
+            const label = complete ? 'Thần Linh Thái hoàn thành' : open ? 'Đã mở' : gate?.isInitialized ? 'Chưa mở' : 'Chưa an bài';
+            return (
+              <li key={id} data-open={open} data-complete={Boolean(complete)} title={label}>
+                <span className={styles.gateSeal}><Icon name={complete ? 'check' : open ? 'unlock' : 'lock'} size={16} /></span>
+                <span>Tòa {id}<span className={styles.srOnly}> · {label}</span></span>
+              </li>
+            );
+          })}
+        </ol>
         <dl className={styles.mainStats}>
           <div><dt>Chiến lực</dt><dd>{combatPower}</dd></div>
-          <div><dt>Tu vi</dt><dd>{number.format(totalExp)} EXP</dd></div>
-          {cultivation?.storedExp > 0 && <div><dt>Uẩn Tích</dt><dd>{number.format(cultivation.storedExp)} EXP</dd></div>}
+          <div><dt>Tổng Tu Vi</dt><dd>{number.format(totalExp || 0)} EXP</dd></div>
+          <div><dt>Uẩn Tích</dt><dd>{number.format(cultivation?.storedExp || 0)} EXP</dd></div>
           <div><dt>Thần Linh Thái</dt><dd>{spiritCount}/5</dd></div>
-          {spiritCount > 0 && <div><dt>Cảnh giới</dt><dd>{spiritCount === 5 ? 'Bán Bộ Uẩn Thần' : `Quy Hư ${spiritCount}`}</dd></div>}
+          {rank && !String(combatPower).includes(rank) && <div className={styles.realmRank}><dt>Cảnh giới</dt><dd>{rank}</dd></div>}
         </dl>
       </section>
+
       <section>
-        <h2><Icon name="bolt" size={15} /> Tiến trình tu luyện</h2>
+        <h2>Tiến trình tu luyện</h2>
         {training ? (
-          <div className={styles.training}>
+          <div className={styles.training} data-training={soul ? 'soul' : 'training'}>
             <div className={styles.trainingHeading}>
-              <div><span>{soul ? 'Dệt Hồn Ti' : 'Dưỡng Đạo'}</span><p className={styles.trainingName}>{training.name}</p></div>
+              <div>
+                <span>{soul ? 'Đang tích lũy Dị Tiên Lưu' : 'Đang Dưỡng Đạo'}</span>
+                <p className={styles.trainingName}>Tòa {training.id} · {training.name}</p>
+              </div>
               <strong>{percent}%</strong>
             </div>
             <progress value={progress} max={goal} aria-label={`Tiến độ ${training.name}`} />
-            <p className={styles.trainingCaption}>{number.format(progress)} / {number.format(goal)} EXP</p>
+            <p className={styles.trainingCaption}>
+              {soul && <span>Hồn Ti</span>}
+              <span>{number.format(progress)} / {number.format(goal)} EXP</span>
+            </p>
           </div>
-        ) : <p>Chưa có Tòa đang tích lũy EXP.</p>}
+        ) : (
+          <p>{spiritCount === 5 ? 'Đã hoàn thành cả năm Thần Linh Thái.' : openCount === 5
+            ? 'Đã mở đủ năm Tàng Môn. Chưa chọn mục tiêu tu luyện.'
+            : 'Chưa có Tàng Môn đang tích lũy EXP.'}</p>
+        )}
       </section>
+
       <section>
-        <h2><Icon name="sparkle" size={15} /> Hiệu quả và thuộc tính</h2>
+        <h2>Hiệu quả và thuộc tính</h2>
         <dl className={styles.effectStats}>
           <div><dt>Lực Thiên Mệnh</dt><dd>{number.format(cultivation?.totalThienMenh || 0)} TM</dd></div>
           <div><dt>Tòa gắn Hỏa Lò</dt><dd>{activeFurnaces}/5</dd></div>
-          {trainingEntry && <div><dt>Hệ của Tòa đang dưỡng</dt><dd>{getDaoAnhElementType(trainingEntry.category).name}</dd></div>}
+          {trainingEntry && <div className={styles.realmRank}><dt>Hệ của Tòa mục tiêu</dt><dd>{getDaoAnhElementType(trainingEntry.category).name}</dd></div>}
         </dl>
-        <p className={styles.furnaceBonus}><strong>+{number.format(HOA_LO_SPEED_BONUS * 100)}%</strong><span>EXP Dưỡng Đạo tại Tòa gắn Hỏa Lò</span></p>
+        <p className={styles.furnaceBonus}><strong>+{number.format(HOA_LO_SPEED_BONUS * 100)}%</strong> EXP Dưỡng Đạo tại Tòa gắn Hỏa Lò</p>
       </section>
-      <section className={styles.actions}>
-        <h2><Icon name="orb" size={15} /> Hành động</h2>
+
+      <section className={styles.actions} aria-label="Hành động">
         <div className={styles.actionButtons}>
           <button type="button" className={styles.atlasButton} onClick={() => setAtlasOpen(true)}>
             <Icon name="book" size={17} /> Linh Tàng Đồ Lục
@@ -90,15 +123,19 @@ export default function LinhTangOverview({ cultivation, combatPower, totalExp, o
           </button>
         </div>
       </section>
-      {cultivation?.realm === 'linh_tang' && <LinhTangDescent eligible={canDescendFromLinhTang(cultivation)} onDescend={onDescend} />}
+      {cultivation?.realm === 'linh_tang' ? (
+        <LinhTangDescent eligible={canDescendFromLinhTang(cultivation)} onDescend={onDescend}>
+          {resetAction}
+        </LinhTangDescent>
+      ) : <footer className={styles.colophon}>{resetAction}</footer>}
       {atlasOpen && <LinhTangAtlas gates={gates} onClose={() => setAtlasOpen(false)} />}
-    </div>
+    </article>
   );
 }
 
 const descentDestination = 'Nguyên Anh Ngũ Kiếp Đại Viên Mãn';
 
-function LinhTangDescent({ eligible, onDescend }) {
+function LinhTangDescent({ eligible, onDescend, children }) {
   const dialogRef = useRef(null);
   const profileRef = useRef(null);
   const [error, setError] = useState('');
@@ -123,15 +160,11 @@ function LinhTangDescent({ eligible, onDescend }) {
   };
 
   return (
-    <section className={styles.descentCard}>
-      <h2><Icon name="shield" size={15} /> Ngã Cảnh</h2>
-      <dl className={styles.effectStats}>
-        <div><dt>Hiện tại</dt><dd>Linh Tàng Kỳ</dd></div>
-        <div><dt>Sau Ngã Cảnh</dt><dd>{descentDestination}</dd></div>
-      </dl>
-      <p>Thành quả Linh Tàng bị đặt lại. Giữ 13 Đạo Anh và tài nguyên còn sở hữu.</p>
-      {!eligible && <p>Cần đủ 13 Đạo Anh Ngũ Kiếp Đại Viên Mãn.</p>}
-      <button type="button" disabled={!eligible} onClick={openConfirmation}>Ngã Cảnh</button>
+    <footer className={`${styles.colophon} ${styles.descentActions}`}>
+      <button type="button" className={styles.descentButton} disabled={!eligible} onClick={openConfirmation}>
+        Ngã Cảnh
+      </button>
+      {children}
       {createPortal(
         <dialog ref={dialogRef} className={styles.descentDialog} aria-labelledby="linh-tang-descent-title">
           <h2 id="linh-tang-descent-title">Xác nhận Ngã Cảnh</h2>
@@ -146,7 +179,7 @@ function LinhTangDescent({ eligible, onDescend }) {
         </dialog>,
         document.body,
       )}
-    </section>
+    </footer>
   );
 }
 

@@ -26,7 +26,7 @@ import { KimDanPalaceDetail } from './KimDanPalaces';
 import { getKimDanPalaces, kimDanNumber } from './kimDanPalaceView';
 import styles from './RealmPreviewVisualizer.module.css';
 
-import bgTrucCoGalaxy from '../../assets/images/truc_co_galaxy_bg.jpg';
+import foundationLandscape from '../../assets/images/cultivation-folios/son-xuyen-dao-co.webp';
 import bgNguyenAnhThucHai from '../../assets/images/bg_nguyen_anh_thuc_hai.webp';
 import bgNguyenAnhThucHaiMobile from '../../assets/images/bg_nguyen_anh_thuc_hai_mobile.webp';
 import bgGodCosmicEye from '../../assets/images/bg_god_cosmic_eye.jpg';
@@ -2084,7 +2084,7 @@ export default function RealmPreviewVisualizer({ hideModalFrame, cultivation: pr
           borderRadius: 0,
           border: 'none',
           backgroundColor: '#020617',
-          backgroundImage: `radial-gradient(circle at 50% 50%, rgba(2, 6, 23, 0.3) 0%, rgba(2, 6, 23, 0.9) 100%), url('${bgTrucCoGalaxy}')`,
+          backgroundImage: `radial-gradient(circle at 50% 50%, rgba(2, 6, 23, 0.3) 0%, rgba(2, 6, 23, 0.38) 100%), url('${foundationLandscape}')`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
           backgroundRepeat: 'no-repeat'

@@ -33,3 +33,26 @@
   pointer-events: none;
   z-index: 6;
 }
+
+.apparition {
+  position: absolute; pointer-events: none; z-index: 4;
+  width: min(54%, 520px); height: auto; right: 1%; top: 24%;
+  opacity: .82; mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse, black 40%, transparent 74%);
+}
+.container[data-method='phap'] .apparition { width: min(61%, 560px); right: 3%; top: 31%; }
+.container[data-complete='true'] .apparition { opacity: 1; }
+.inscription {
+  --ink: #f3be8e; position: absolute; z-index: 7; pointer-events: none;
+  left: 5%; bottom: 28%; padding: 8px 26px 9px 11px; border-left: 2px solid var(--ink);
+  display: grid; gap: 3px; color: #fff1dc;
+  background: linear-gradient(90deg, #140f15d9, #16121683 75%, transparent);
+  text-shadow: 0 1px 4px #100e14;
+}
+.container[data-method='phap'] .inscription { --ink: #b2e7e3; color: #e8f9fc; }
+.inscription small { font: 600 12px/1.3 system-ui; color: var(--ink); }
+.inscription strong { font: 600 clamp(20px,2vw,32px)/1.1 Georgia,serif; }
+.tallies { display: flex; gap: 4px; margin-top: 4px; }
+.tallies i { height: 6px; width: 3px; transform: skew(-18deg); background: #ffffff42; }
+.tallies [data-lit='true'] { background: var(--ink); }
+.container[data-complete='true'] .inscription { border-left-style: double; border-left-width: 4px; }

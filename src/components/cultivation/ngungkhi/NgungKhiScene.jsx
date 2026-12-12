@@ -1,8 +1,11 @@
+import tigerOmen from '../../../assets/images/cultivation-folios/ho-anh.webp';
+import whaleOmen from '../../../assets/images/cultivation-folios/kinh-anh.webp';
+import { HAI_SON_QUYET_LAYERS, HOA_HAI_KINH_LAYERS } from '../../../lib/cultivation';
+import mountain from '../../../assets/images/cultivation-folios/huyet-khi-son-ha.webp';
+import ocean from '../../../assets/images/cultivation-folios/huyen-hai-linh-trieu.webp';
 import React from 'react';
 import Icon from '../../ui/Icon';
 import NgungKhiBackground from './NgungKhiBackground';
-import NgungKhiArrayRings from './NgungKhiArrayRings';
-import NgungKhiBeast from './NgungKhiBeast';
 import styles from './NgungKhiScene.module.css';
 
 export default function NgungKhiScene({
@@ -23,16 +26,22 @@ export default function NgungKhiScene({
   const isThe = viewMode === 'the';
   const currentExp = isThe ? theExp : phapExp;
   const currentLvl = isThe ? theLvl : phapLvl;
-  const maxExp = 4500;
+  const awakened = isThe ? hasTiger : hasWhale;
+  const veilOpacity = Math.max(0.05, 0.42 - currentLvl * 0.022 - (awakened ? 0.1 : 0));
+  const layers = isThe ? HAI_SON_QUYET_LAYERS : HOA_HAI_KINH_LAYERS;
+  const maxExp = layers[layers.length - 1].target;
+  const complete = currentExp >= maxExp;
+  const omen = isThe ? 'Hổ Ảnh' : 'Kình Ảnh';
+  const title = complete ? 'Đại Viên Mãn' : awakened ? omen : layers[currentLvl - 1]?.name;
+
   const progressPct = Math.min(100, Math.max(0, (currentExp / maxExp) * 100));
 
   return (
     <div
       className={styles.container}
+      data-method={viewMode} data-complete={complete}
       style={{
-        background: isThe
-          ? 'radial-gradient(circle at 50% 45%, #1a0a0c 0%, #120608 50%, #0c0507 100%)'
-          : 'radial-gradient(circle at 50% 40%, #07202c 0%, #051822 50%, #03121a 100%)'
+        background: `linear-gradient(rgba(8, 15, 22, ${veilOpacity}), rgba(8, 15, 22, ${veilOpacity + 0.06})), url("${isThe ? mountain : ocean}") center / cover no-repeat`
       }}
     >
       {/* LỚP TEXTURE VI HẠT & VIGNETTE CHIỀU SÂU */}
@@ -402,23 +411,18 @@ export default function NgungKhiScene({
         {/* 1. LỚP CẢNH NỀN 3 TẦNG KHÔNG GIAN (HẢI SƠN / HÓA HẢI) */}
         <NgungKhiBackground viewMode={viewMode} isMobile={isMobile} />
 
-        {/* 2. TRẬN ĐỒ ĐAN ĐIỀN TRUNG TÂM — VÒNG LINH TRẬN TRÊN ĐÁ */}
-        <NgungKhiArrayRings
-          viewMode={viewMode}
-          theLvl={theLvl}
-          phapLvl={phapLvl}
-          playStarChime={playStarChime}
-        />
-
-        {/* 3. DỊ TƯỢNG THẦN THÚ HÓA HÌNH & BIỂN HIỆU KHẮC KIM THẠCH */}
-        <NgungKhiBeast
-          viewMode={viewMode}
-          theLvl={theLvl}
-          phapLvl={phapLvl}
-          hasTiger={hasTiger}
-          hasWhale={hasWhale}
-        />
       </svg>
+
+      {awakened && (
+        <img className={styles.apparition} src={isThe ? tigerOmen : whaleOmen} alt="" />
+      )}
+      <div className={styles.inscription} aria-label={`Tầng ${currentLvl}: ${title}`}>
+        <small>{complete ? omen : isThe ? 'Khí Huyết' : 'Linh Hải'} · Tầng {currentLvl}</small>
+        <strong>{title}</strong>
+        <span className={styles.tallies} aria-hidden="true">
+          {layers.map(layer => <i key={layer.level} data-lit={layer.level <= currentLvl} />)}
+        </span>
+      </div>
 
       {/* 3. THANH THÔNG SỐ CẢNH GIỚI NGƯNG KHÍ (ENGRAVED GLASS STATUS BAR) */}
       <div

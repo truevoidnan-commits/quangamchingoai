@@ -13,15 +13,6 @@ export default function NgungKhiBackground({ viewMode, isMobile }) {
 
   return (
     <g className="ngung-khi-bg-layer">
-      {/* 1. NỀN KHÔNG GIAN SÂU THẲM */}
-      <rect
-        x="-300"
-        y="-300"
-        width="1600"
-        height="1300"
-        fill={isThe ? 'url(#nkBgGradThe)' : 'url(#nkBgGradPhap)'}
-      />
-
       {/* ========================================================
           CẢNH 1: HẢI SƠN QUYẾT — KHÍ HUYẾT THIÊN ĐỊA
          ======================================================== */}
@@ -52,27 +43,6 @@ export default function NgungKhiBackground({ viewMode, isMobile }) {
             strokeOpacity="0.35"
             fill="none"
             style={{ animation: 'nkFaintLightning 10.5s ease-in-out infinite' }}
-          />
-
-          {/* DÃY NÚI 3 LỚP NGHỆ THUẬT (3-LAYER MOUNTAINS) */}
-          {/* Tầng 1: Núi xa mờ ảo (Pale blood-slate) */}
-          <polygon
-            points="0,640 120,410 270,520 460,370 650,510 800,400 920,640"
-            fill="rgba(68, 22, 28, 0.68)"
-            stroke="rgba(155, 34, 38, 0.35)"
-            strokeWidth="1"
-          />
-          {/* Tầng 2: Núi giữa trầm mặc, viền kim sắc mảnh */}
-          <polygon
-            points="0,640 90,470 210,570 360,435 520,555 680,425 830,545 920,640"
-            fill="rgba(38, 12, 16, 0.88)"
-            stroke="rgba(217, 164, 65, 0.38)"
-            strokeWidth="1.2"
-          />
-          {/* Tầng 3: Tiền cảnh đồi đá sắc nét thẫm màu */}
-          <polygon
-            points="0,640 140,530 280,600 450,490 620,580 770,510 920,640"
-            fill="rgba(14, 4, 6, 0.96)"
           />
 
           {/* Sương mù khí huyết lãng đãng (Mist layers) */}
@@ -133,36 +103,6 @@ export default function NgungKhiBackground({ viewMode, isMobile }) {
             fill="url(#nkAbyssOceanGlow)"
             style={{ animation: 'nkPulseSoft 9s ease-in-out infinite' }}
           />
-
-          {/* Chùm tia sáng tán xạ từ mặt biển (Caustic beams) */}
-          <g style={{ animation: 'nkCausticSway 10s ease-in-out infinite' }}>
-            <polygon points="170,0 240,0 340,640 210,640" fill="url(#nkCausticBeam1)" />
-            <polygon points="360,0 450,0 570,640 430,640" fill="url(#nkCausticBeam2)" />
-            <polygon points="570,0 650,0 760,640 630,640" fill="url(#nkCausticBeam1)" />
-            <polygon points="60,0 120,0 190,640 100,640" fill="url(#nkCausticBeam2)" />
-          </g>
-
-          {/* Dải hải lưu uốn lượn mềm mại (Ocean current ribbons) */}
-          <g style={{ animation: 'nkCurrentDriftA 14s ease-in-out infinite', willChange: 'transform' }}>
-            <path
-              d="M -40,460 Q 230,420 460,470 T 960,430"
-              fill="none"
-              stroke="url(#nkCurrentRibbon1)"
-              strokeWidth="34"
-              strokeLinecap="round"
-              opacity="0.78"
-            />
-          </g>
-          <g style={{ animation: 'nkCurrentDriftB 11s ease-in-out infinite', willChange: 'transform' }}>
-            <path
-              d="M -40,520 Q 270,555 510,510 T 960,540"
-              fill="none"
-              stroke="url(#nkCurrentRibbon2)"
-              strokeWidth="40"
-              strokeLinecap="round"
-              opacity="0.68"
-            />
-          </g>
 
           {/* Tuyết biển & Sinh vật phù du phát quang (Marine snow / plankton) */}
           {Array.from({ length: bubbleCount }).map((_, idx) => {
