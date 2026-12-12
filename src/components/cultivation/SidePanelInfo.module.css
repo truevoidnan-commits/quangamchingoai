@@ -1,297 +1,403 @@
+/* Hallmark — Pháp quyển tu luyện */
+/* Mỗi chất liệu mở đầu một cảnh giới, còn chữ và mốc tu hành được in trực tiếp trên quyển. */
 .sidePanelRoot {
   width: 100%;
   padding-bottom: 48px;
   box-sizing: border-box;
 }
 
-/* ===== SidePanelInfo.module.css ===== */
-
-/* --- Lộ trình 10 tầng Hải Sơn / Hóa Hải --- */
-.roadmapCard {
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(10, 16, 26, 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.sidePanelRoot[data-folio] {
+  --folio-paper: #121f28d9;
+  --folio-ink: #f3e7d4;
+  --folio-muted: #c5bbb1;
+  --folio-accent: #e3bf94;
+  --folio-deep: #0c1015;
+  --folio-line: #e0b78b2c;
+  --folio-soft-line: #e4c9ab1a;
+  --folio-wash: #d8ad7413;
+  --folio-danger: #e7aa9e;
+  --folio-cta: #e8cda7;
+  --folio-cta-hover: #ffe0b7;
+  --folio-on-cta: #272021;
+  --folio-title: var(--font-serif, Georgia);
+  color: var(--folio-ink);
+  min-width: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+  padding-block-end: 0;
+}
+.sidePanelRoot[data-folio='ngung_khi'] {
+  --folio-paper: #25201ed9;
+  --folio-deep: #110e11;
+  --folio-line: #d6946039;
+}
+.sidePanelRoot[data-folio='truc_co'] {
+  --folio-paper: #142622e8;
+  --folio-deep: #0a1717;
+  --folio-ink: #eef1db;
+  --folio-muted: #bacdc0;
+  --folio-accent: #b9dcc2;
+  --folio-line: #91ba9842;
+  --folio-soft-line: #b5d4a820;
+  --folio-wash: #a9deb41a;
+  --folio-cta: #abcdb3;
+  --folio-cta-hover: #d3ebc8;
+}
+.sidePanelRoot:is([data-folio='nguyen_anh'], [data-folio='gia_anh']) {
+  --folio-paper: #201c2be0;
+  --folio-deep: #100f1b;
+  --folio-ink: #f3edf4;
+  --folio-muted: #d1c6da;
+  --folio-accent: #d8c7ed;
+  --folio-line: #bcb1e33e;
+  --folio-soft-line: #cab8ea1e;
+  --folio-wash: #d0b4ee14;
+  --folio-cta: #d9cced;
+  --folio-cta-hover: #eee0ff;
+}
+.folioStack { display: grid; gap: 7px; min-width: 0; }
+.register {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: 5px 7px;
+  margin-block-end: 8px;
+  padding: 3px 2px 6px;
+  border-block-end: 1px solid var(--folio-line);
+}
+.register .columns { display: contents; }
+.register .registerLead, .register .columns > div { display: grid; grid-template-rows: auto 1fr; gap: 1px; }
+.register .registerNumber { overflow-wrap: anywhere; }
+.registerLead, .readout {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.registerLead .registerLabel { display: inline-flex; align-items: center; gap: 7px; }
+.registerLead svg { color: var(--folio-accent); }
+.registerLabel, .folioCaption { color: var(--folio-muted); font-size: 12px; line-height: 1.4; }
+.registerNumber { color: var(--folio-ink); font-size: 15px; font-weight: 700; line-height: 1.35; }
+.registerLead .registerNumber { color: var(--folio-accent); }
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.columns > div { display: grid; gap: 2px; }
+.register .columns > div:nth-child(2) { text-align: end; }
+.methodPage {
+  --method-art: url('../../assets/images/cultivation-folios/hai-son.webp');
+  --folio-paper: #2b211fde;
+  --folio-accent: #efb68d;
+  --folio-line: #d6946040;
+  --folio-wash: #cd86522b;
+  background: var(--folio-paper);
+  border-block-end: 1px solid var(--folio-line);
+  border-radius: 5px;
+  min-width: 0;
+}
+.methodPage[data-method='phap'] {
+  --method-art: url('../../assets/images/cultivation-folios/hoa-hai.webp');
+  --folio-paper: #152833df;
+  --folio-accent: #a6dce1;
+  --folio-line: #85b7c540;
+  --folio-wash: #70b4c62b;
+}
+.bookmarks {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  border-block-end: 1px solid var(--folio-line);
+  gap: 6px;
+}
+.sidePanelRoot .bookmark {
+  padding: 7px;
+  min-height: 44px;
+  color: var(--folio-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px 5px 2px 2px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bookmark[data-mark='the'] { --bookmark-art: url('../../assets/images/cultivation-folios/hai-son.webp'); }
+.bookmark[data-mark='phap'] { --bookmark-art: url('../../assets/images/cultivation-folios/hoa-hai.webp'); }
+.sidePanelRoot .bookmark[aria-pressed='true'] {
+  color: var(--folio-ink);
+  background: linear-gradient(90deg,var(--folio-deep),transparent), var(--bookmark-art) center 55% / cover;
+  border-color: var(--folio-line);
+  border-block-end-color: color-mix(in srgb, var(--folio-accent) 68%, transparent);
+}
+.sidePanelRoot .bookmark:enabled:hover { color: var(--folio-ink); }
+.readingPath { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; color: var(--folio-muted); padding-inline: 2px; }
+.pathValue { color: var(--folio-ink); font-weight: 650; }
+.methodOverview, .foundationOverview, .soulOverview {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px 7px;
+  background: var(--folio-paper);
+  border-radius: 5px;
+}
+.methodOverview { background: transparent; }
+.methodFrontispiece, .foundationFrontispiece, .soulFrontispiece {
+  min-height: 78px;
+  margin-inline: -10px;
+  padding: 7px 10px 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  box-sizing: border-box;
+  align-items: flex-start;
+  justify-content: flex-end;
+  position: relative;
+  isolation: isolate;
+  border-block-start: 1px solid var(--folio-line);
+  border-radius: 5px 5px 0 0;
 }
-
-.roadmapHeader {
-  font-size: 11px;
-  font-weight: 800;
-  color: #cbd5e1;
-  letter-spacing: 0.02em;
+:is(.methodFrontispiece, .foundationFrontispiece, .soulFrontispiece)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-color: var(--folio-deep);
+  background-size: cover;
+  mask-image: linear-gradient(to bottom, #000 73%, #000b 88%, transparent);
 }
-
-.roadmapGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.methodFrontispiece::before {
+  background-image: linear-gradient(92deg, var(--folio-deep) 3%, transparent 77%), var(--method-art);
+  background-position: center, 68% 65%;
+}
+.foundationFrontispiece {
+  min-height: 75px;
+}
+.foundationFrontispiece::before {
+  background-image: linear-gradient(90deg, var(--folio-deep) 3%, transparent 72%),url('../../assets/images/cultivation-folios/truc-co.webp');
+  background-position: center,65% 55%;
+}
+.soulFrontispiece {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: flex-end;
   gap: 6px;
-  width: 100%;
-  box-sizing: border-box;
+  min-height: 86px;
 }
-
-@media (max-width: 360px) {
-  .roadmapGrid {
-    grid-template-columns: 1fr;
-  }
+.soulFrontispiece::before {
+  background-image: linear-gradient(90deg,var(--folio-deep) 5%, transparent 77%),url('../../assets/images/cultivation-folios/nguyen-anh.webp');
+  background-position: center, 65% 56%;
 }
-
+.soulHeading > div { display: grid; gap: 3px; min-width: 0; }
+.display {
+  color: var(--folio-ink);
+  margin: 0;
+  font: 650 clamp(24px, 1.8vw, 30px)/1.06 var(--folio-title);
+  max-width: 100%;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  text-shadow: 0 2px 8px var(--folio-deep);
+}
+.methodFrontispiece .display { max-width: 74%; }
+.foundationName { display: grid; gap: 2px; font-size: 14px; color: var(--folio-muted); }
+.foundationName > :first-child { color: var(--folio-ink); font-size: 17px; font-weight: 650; }
+.folioCaption { color: var(--folio-accent); }
+.levelSlip {
+  color: var(--folio-accent);
+  font-size: 12px;
+  font-weight: 700;
+  margin-block-start: 2px;
+}
+.tribulationSeal {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  white-space: nowrap;
+  flex: 0 0 67px;
+  height: 67px;
+  color: var(--folio-ink);
+  font-size: 13px;
+  font-weight: 750;
+  text-shadow: 0 1px 3px var(--folio-deep);
+  background: url('../../assets/images/cultivation-folios/ngu-kiep.webp') center/contain no-repeat;
+}
+.annotation, .readout { color: var(--folio-muted); font-size: 13px; line-height: 1.45; }
+.annotation strong, .readout strong { color: var(--folio-ink); }
+.track { height: 5px; margin-block-start: 5px; background: var(--folio-soft-line); overflow: hidden; }
+.fill { height: 100%; background-color: var(--folio-accent); }
+.roadmapCard { display: grid; gap: 6px; padding: 0 10px 5px; }
+.roadmapHeader {
+  color: var(--folio-ink);
+  font-size: 15px;
+  font-weight: 650;
+  padding-block: 3px;
+  border-block-start: 1px solid var(--folio-line);
+}
+.roadmapGrid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 10px; }
 .roadmapCell {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 25px minmax(0,1fr) 13px;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 10px;
   min-width: 0;
-  box-sizing: border-box;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.roadmapCell:hover {
-  transform: translateY(-1px);
-}
-
-/* Thể (Hải Sơn - Vàng Cổ & Huyết Hổ) */
-.cellTheCurrent {
-  background: rgba(155, 34, 38, 0.22);
-  border: 1.2px solid rgba(217, 164, 65, 0.65);
-  box-shadow: 0 0 14px rgba(217, 164, 65, 0.2);
-}
-
-.cellTheReached {
-  background: rgba(26, 10, 12, 0.6);
-  border: 1px solid rgba(217, 164, 65, 0.25);
-}
-
-.cellTheLocked {
-  background: rgba(12, 6, 8, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  opacity: 0.55;
-}
-
-/* Pháp (Hóa Hải - Lam Thẳm & Ngọc Bích) */
-.cellPhapCurrent {
-  background: rgba(28, 78, 107, 0.26);
-  border: 1.2px solid rgba(95, 184, 196, 0.65);
-  box-shadow: 0 0 14px rgba(95, 184, 196, 0.2);
-}
-
-.cellPhapReached {
-  background: rgba(7, 32, 44, 0.6);
-  border: 1px solid rgba(95, 184, 196, 0.25);
-}
-
-.cellPhapLocked {
-  background: rgba(4, 16, 24, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  opacity: 0.55;
-}
-
-.tierBadge {
-  font-size: 9.5px;
-  font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 6px;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  letter-spacing: 0.02em;
-}
-
-.cellContent {
-  min-width: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.cellTitle {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  line-height: 1.25;
-}
-
-.cellMetaRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  min-height: 37px;
+  padding: 3px 4px;
   gap: 4px;
+  color: var(--folio-muted);
+  border-block-start: 1px solid var(--folio-soft-line);
 }
-
-.metaChip {
-  font-size: 8.5px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
-  line-height: 1.2;
-}
-
-.chipTiger {
-  background: rgba(155, 34, 38, 0.25);
-  color: #e9d8c4;
-  border: 1px solid rgba(217, 164, 65, 0.4);
-}
-
-.chipWhale {
-  background: rgba(28, 78, 107, 0.3);
-  color: #cfe9ee;
-  border: 1px solid rgba(95, 184, 196, 0.4);
-}
-
-.chipMax {
-  background: rgba(217, 164, 65, 0.18);
-  color: #d9a441;
-  border: 1px solid rgba(217, 164, 65, 0.5);
-}
-
-.cellExp {
-  font-size: 8.5px;
-  color: #94a3b8;
-}
-
-.cellStatusIcon {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* --- Nút Đột Phá Trúc Cơ --- */
-.breakthroughContainer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.breakthroughActionCard {
-  width: 100%;
-  box-sizing: border-box;
-  border-radius: 18px;
-  padding: 12px 14px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-}
-
-.breakthroughGold {
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-  border-color: rgba(254, 240, 138, 0.5);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 24px rgba(245, 158, 11, 0.45);
-  animation: breathingPulse 2.8s ease-in-out infinite;
-}
-
-.breakthroughRed {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-  border-color: rgba(254, 202, 202, 0.45);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px rgba(239, 68, 68, 0.45);
-  animation: breathingPulse 2.8s ease-in-out infinite;
-}
-
-.breakthroughCyan {
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  border-color: rgba(186, 230, 253, 0.45);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px rgba(2, 132, 199, 0.45);
-  animation: breathingPulse 2.8s ease-in-out infinite;
-}
-
-.breakthroughActionCard:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.06);
-}
-
-.breakthroughActionCard:active {
-  transform: translateY(1px) scale(0.99);
-}
-
-@keyframes breathingPulse {
-  0%, 100% {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 16px rgba(245, 158, 11, 0.35);
-  }
-  50% {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 28px rgba(245, 158, 11, 0.7);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .breakthroughGold, .breakthroughRed, .breakthroughCyan {
-    animation: none;
-  }
-}
-
-.breakthroughMainTitle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  font-size: 15.5px;
-  font-weight: 800;
-  color: #ffffff;
-  letter-spacing: 0.04em;
-  line-height: 1.2;
-}
-
-.breakthroughSubtitleChip {
-  font-size: 11.5px;
-  font-weight: 700;
-  padding: 2px 10px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.28);
-  color: #fef08a;
-  letter-spacing: 0.02em;
-}
-
-.breakthroughNoteCard {
-  border-radius: 14px;
-  padding: 10px 12px;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  line-height: 1.45;
-  font-size: 11.5px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  color: #fef08a;
-  box-sizing: border-box;
-}
-
-.breakthroughLockedCard {
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px dashed rgba(255, 255, 255, 0.12);
+.roadmapCell[data-stage='current'] { background: var(--folio-wash); color: var(--folio-ink); border-radius: 4px; }
+.roadmapCell[data-stage='reached'] { color: var(--folio-ink); }
+.tierBadge {
+  color: var(--folio-accent);
+  align-self: center;
   text-align: center;
-  color: var(--text-muted, #94a3b8);
-  font-size: 11px;
-  line-height: 1.5;
+  font: 650 13px/1.5 var(--folio-title);
+}
+.roadmapCell[data-stage='locked'] .tierBadge { color: var(--folio-muted); }
+.cellContent { display: grid; gap: 2px; min-width: 0; }
+.cellTitle { font-size: 13px; line-height: 1.25; }
+.cellMetaRow { display: flex; flex-wrap: wrap; gap: 2px 5px; color: var(--folio-muted); }
+.metaChip, .cellExp { font-size: 11px; line-height: 1.25; }
+.metaChip { color: var(--folio-accent); }
+.cellStatusIcon { display: grid; place-items: center; color: var(--folio-accent); }
+.cellStatusIcon svg { color: inherit !important; }
+.arrayIndex {
+  background: var(--folio-paper);
+  padding: 3px 6px 4px;
+  border-block: 1px solid var(--folio-line);
+  border-radius: 5px;
+  display: grid;
+}
+.arrayIndex > :first-child { padding: 2px 3px 4px; }
+.arrayIndex[data-four-beasts] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 6px;
+}
+.arrayIndex[data-four-beasts] > .readout,
+.arrayIndex[data-four-beasts] [data-constellation='all'] { grid-column: 1 / -1; }
+.sidePanelRoot[data-folio] .arrayIndex[data-four-beasts] .arrayEntry:not([data-constellation='all']) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 51px;
+  gap: 0;
+  padding: 3px 3px 2px;
+}
+.arrayIndex[data-four-beasts] .arrayEntry:not([data-constellation='all']) > .arrayCount { padding-inline-start: 31px; }
+.foundationTools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block: 1px solid var(--folio-line);
+}
+.sidePanelRoot[data-folio] .foundationTools > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: start;
+  gap: 1px;
+  min-height: 44px;
+  padding: 3px 5px;
+  text-align: start;
+  background: var(--folio-paper);
+}
+.sidePanelRoot[data-folio] .foundationTools > button:hover { background: var(--folio-wash); }
+.sidePanelRoot[data-folio] .foundationTools > button + button { border-inline-start-color: var(--folio-line); }
+.foundationTools :is(.switchLabel,.annotation) { text-align: start; padding-inline-start: 21px; }
+.rubric { color: var(--folio-ink); font-size: 15px; font-weight: 650; }
+.arrayCount { color: var(--folio-accent); font-size: 12px; white-space: nowrap; }
+.beastName, .actionText { display: inline-flex; gap: 6px; min-width: 0; align-items: center; text-align: start; }
+.beastName > span:last-child, .actionText > span:last-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.actionText > span:first-child { flex-shrink: 0; }
+.beastSeal { object-fit: contain; object-position: center; flex: 0 0 25px; width: 25px; height: 25px; border-radius: 50%; }
+.switchLabel { color: var(--folio-muted); text-align: end; font-size: 12px; }
+.sidePanelRoot[data-folio] :is(.primaryAction,.secondaryAction,.ritualAction,.dangerAction,.arraySwitch,.arrayEntry) {
+  min-inline-size: 0;
+  min-height: 44px;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-sizing: border-box;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--folio-accent);
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sidePanelRoot[data-folio] :is(.primaryAction,.ritualAction) {
+  color: var(--folio-on-cta);
+  background: var(--folio-cta);
+  border-color: var(--folio-cta);
+}
+.sidePanelRoot[data-folio] .ritualAction {
+  outline: 1px solid color-mix(in srgb, var(--folio-on-cta) 60%, transparent);
+  outline-offset: -4px;
+  min-height: 44px;
+}
+.sidePanelRoot[data-folio] :is(.primaryAction,.ritualAction):enabled:hover { background: var(--folio-cta-hover); }
+.sidePanelRoot[data-folio] :is(.primaryAction,.ritualAction):disabled {
+  outline: 0;
+  color: var(--folio-muted);
+  background: var(--folio-paper);
+  border-color: var(--folio-line);
+  cursor: not-allowed;
+}
+.sidePanelRoot[data-folio] :is(.secondaryAction,.dangerAction):enabled:hover { background: var(--folio-wash); }
+.sidePanelRoot[data-folio] .dangerAction { color: var(--folio-danger); }
+.sidePanelRoot[data-folio] :is(.arrayEntry,.arraySwitch) {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  color: var(--folio-ink);
+  text-align: start;
+}
+.sidePanelRoot[data-folio] .arraySwitch { background: var(--folio-paper); border-color: var(--folio-line); }
+.sidePanelRoot[data-folio] .arrayEntry { padding-inline: 3px; border-block-start-color: var(--folio-soft-line); font-size: 13px; }
+.sidePanelRoot[data-folio] .arrayEntry:is(:hover,[aria-pressed='true']), .sidePanelRoot[data-folio] .arraySwitch:hover { background: var(--folio-wash); }
+.sidePanelRoot[data-folio] button:focus-visible { outline: 2px solid var(--folio-cta-hover); outline-offset: 2px; }
+.sidePanelRoot[data-folio] .resetColophon { margin-block-start: 4px; border-block-start: 1px solid var(--folio-line); }
+.sidePanelRoot[data-folio] .resetColophon .dangerAction { width: auto; justify-content: flex-start; padding-inline: 3px; }
+.soulActions { display: grid; gap: 0; }
+.breakthroughTraining { display: grid; gap: 3px; padding: 2px 2px 0; }
+.breakthroughTraining h3 { margin: 0; color: var(--folio-ink); font-size: 16px; font-weight: 650; }
+.breakthroughNumbers { display: flex; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; color: var(--folio-muted); font-size: 13px; }
+.breakthroughNumbers strong { color: var(--folio-accent); }
+.breakthroughTraining progress { width: 100%; height: 6px; accent-color: var(--folio-accent); }
+.breakthroughTraining p { margin: 0; font-size: 13px; color: var(--folio-muted); }
+.breakthroughContainer { display: grid; gap: 8px; }
+.breakthroughMainTitle { display: flex; align-items: center; gap: 5px; }
+.breakthroughSubtitleChip { font-size: 12px; }
+.breakthroughNoteCard,.breakthroughLockedCard { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--folio-muted); }
+@media(max-width:360px) {
+  .roadmapGrid { column-gap: 5px; }
+  .roadmapCard { padding-inline: 8px; }
+  .roadmapCell { padding-inline: 2px; grid-template-columns: 22px minmax(0,1fr) 12px; }
+  .tribulationSeal { flex-basis: 61px; height: 61px; }
+}
+
+@media (min-width: 1025px) {
+  .sidePanelRoot[data-folio='truc_co'] .register { margin-block-end: 14px; }
+  .sidePanelRoot[data-folio='truc_co'] .folioStack { gap: 9px; }
+  .foundationOverview { padding: 0 14px 13px; gap: 10px; }
+  .foundationFrontispiece { min-height: 92px; margin-inline: -14px; padding-inline: 14px; }
+  .foundationTools { margin-block-start: 5px; }
+  .sidePanelRoot[data-folio] .foundationTools > button { padding-block: 5px; }
+  .arrayIndex[data-four-beasts] { row-gap: 4px; padding: 5px 9px 6px; }
+  .sidePanelRoot[data-folio] .arrayIndex[data-four-beasts] .arrayEntry:not([data-constellation='all']) {
+    min-height: 57px;
+    padding-inline: 6px;
+  }
+
+  .sidePanelRoot[data-folio='nguyen_anh'] .folioStack { gap: 13px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .soulOverview { gap: 11px; padding: 0 14px 13px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .soulFrontispiece { min-height: 103px; margin-inline: -14px; padding-inline: 14px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .breakthroughTraining { gap: 5px; padding-block-start: 4px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .breakthroughTraining progress { height: 8px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .soulActions { gap: 6px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .soulActions .ritualAction { min-height: 49px; }
+  .sidePanelRoot[data-folio='nguyen_anh'] .resetColophon { margin-block-start: 11px; }
 }
 
 /* --- Khối Thiên Cung Kim Đan --- */
@@ -469,43 +575,30 @@
   text-shadow: 0 0 8px rgba(251, 191, 36, 0.4);
 }
 
-.breakthroughTraining {
-  display: grid;
-  gap: 7px;
-  padding: 11px 12px;
-  border: 1px solid #335166;
-  border-radius: 9px;
-  background: #192a3c;
-  color: #d2dfed;
-  font-size: 12px;
+
+.soulFrontispiece:has(.kiepSeal) {
+  display: grid; grid-template-columns: 44px minmax(0,1fr);
+  align-content: center; align-items: center; column-gap: 10px; row-gap: 2px;
 }
-.breakthroughTraining h3 {
-  margin: 0;
-  color: #dbd3aa;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: .045em;
-  text-transform: uppercase;
+.soulFrontispiece:has(.kiepSeal)::before {
+  background-image: linear-gradient(90deg,#181421dc,#1c172aca 55%,#31283888),url('../../assets/images/cultivation-folios/nguyen-anh.webp');
 }
-.breakthroughNumbers {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 3px 10px;
-  font-variant-numeric: tabular-nums;
+.kiepSeal {
+  grid-row: span 2; position: relative; display: grid; place-content: center;
+  text-align: center; height: 46px; color: #e7d6b5; border-block: 2px double #a89472;
+  background: linear-gradient(120deg,#47364f,#262334); font: 23px/1 Georgia,serif;
+  clip-path: polygon(12% 0,88% 0,100% 12%,100% 88%,88% 100%,12% 100%,0 88%,0 12%);
 }
-.breakthroughTraining progress {
-  width: 100%;
-  height: 7px;
-  accent-color: #78adbf;
-}
-.breakthroughTraining p {
-  margin: 0;
-  color: #b2c3d4;
-  line-height: 1.45;
-}
-.breakthroughButton:disabled {
-  opacity: .55;
-  cursor: not-allowed !important;
-  box-shadow: none !important;
-}
+.kiepSeal small { font: 600 10px/1.4 system-ui; letter-spacing:.1em; }
+.soulFrontispiece:has(.kiepSeal) .levelSlip { grid-column: 2; justify-self: start; margin: 0; }
+.kiepPath { display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:5px; }
+.kiepPath span { height:7px;background:#373342;transform:skewX(-18deg);overflow:hidden; }
+.kiepPath span[data-current='true'] { outline:1px solid #c9b98c;outline-offset:1px; }
+.kiepPath b { display:block;height:100%;background:linear-gradient(90deg,#86748e,#c9b98c); }
+.trialLedger { margin:0; display:grid;grid-template-columns:1fr 1fr; border-block:1px solid #786d814f;padding-block:5px; }
+.trialLedger div + div { border-inline-start:1px solid #786d815e;padding-inline-start:9px; }
+.trialLedger dt { font-size:12px;color:#c2b7c9; }
+.trialLedger dd { margin:2px 0 0;font:600 15px/1.2 var(--folio-title);color:#ebdcc3; }
+.trialLedger [data-ready='true'] dd {color:#b3d7c6;}
+.soulOverview .dangerAction { color:#dcafa6; }
+.soulFrontispiece:has(.tribulationSeal)::before { background-image:linear-gradient(90deg,#211b24ef,#302536b0 62%,transparent),url('../../assets/images/cultivation-folios/ngu-kiep.webp');background-position:center,85% 50%; }

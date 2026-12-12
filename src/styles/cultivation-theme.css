@@ -358,10 +358,11 @@
   --ink-jade: #c0ded0;
   --ink-gold: #e1c493;
   --ink-rule: #9cac9b53;
-  padding: 15px 15px 22px;
+  padding: 9px 13px 16px;
   border-right-color: #798f861f;
-  background: linear-gradient(90deg, #131f22e8, #162326ba),
-    url('../assets/images/cultivation-ink-landscape.webp') right bottom / cover no-repeat #141f22;
+  background: linear-gradient(105deg, #101d22e8 7%, #13232bb0 59%, #12242b65 100%),
+    url('../assets/images/cultivation-ink-landscape.webp') 70% bottom / cover no-repeat #142127;
+  box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -378,9 +379,9 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 9px;
+  gap: 6px;
   min-height: 44px;
-  padding: 4px 7px;
+  padding: 2px 5px;
   color: var(--ink-text);
   background: transparent;
   border: 0;
@@ -390,14 +391,14 @@
 }
 .ink-back {
   align-self: start;
-  margin-bottom: 7px;
+  margin-bottom: 4px;
 }
 .ink-back svg { color: var(--ink-jade); }
 .ink-back:hover,
 .ink-sidebar-actions button:hover { background-color: #cad9ca18; }
 .ink-heading {
-  margin: 21px 0 10px;
-  padding: 0 0 10px 4px;
+  margin: 16px 0 5px;
+  padding: 0 0 5px 4px;
   border-bottom: 1px solid var(--ink-rule);
   color: var(--ink-title);
   font-size: clamp(20px, 1.5vw, 25px);
@@ -406,6 +407,8 @@
 }
 .ink-realm-path {
   position: relative;
+  display: grid;
+  row-gap: 5px;
   list-style: none;
   padding: 0;
   margin: 0;
@@ -413,18 +416,19 @@
 .ink-realm-path::before {
   content: '';
   position: absolute;
-  inset: 23px auto 36px 19px;
+  inset: 22px auto 29px 15px;
   width: 1px;
-  background: linear-gradient(#b6a47d99 25%, #9caf9690 65%, #a4b1a91c);
+  background: linear-gradient(#d3b981ab 15%, #a6cbb6a6 65%, #a4b1a929);
+  pointer-events: none;
 }
 .ink-realm-item { position: relative; }
 .ink-realm {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-columns: 23px minmax(0, 1fr) auto;
+  gap: 6px;
   align-items: start;
-  padding: 11px 4px;
-  min-height: 62px;
+  padding: 7px 4px;
+  min-height: 50px;
   width: 100%;
   border: 0;
   color: var(--ink-title);
@@ -434,27 +438,27 @@
 }
 .ink-realm:hover { background-color: #91b9a518; }
 .ink-realm[aria-pressed='true'] {
-  border-radius: 3px 0 0 3px;
-  background: linear-gradient(90deg, #8fb5a227, transparent);
-  box-shadow: inset 2px 0 #b6d4c3;
+  background: linear-gradient(90deg, #a0c9b226, #a0c9b207);
+  box-shadow: inset 0 -1px #b6d4c337;
 }
 .ink-realm-seal {
   display: grid;
   place-items: center;
   align-self: start;
-  width: 27px;
-  height: 27px;
-  margin: 2px auto 0;
+  width: 23px;
+  height: 23px;
+  margin: 0 auto;
   border: 1px solid #a7997485;
   border-radius: 50%;
   background: #26302c;
   color: var(--ink-gold);
 }
+.ink-realm-seal svg { width: 13px; height: 13px; }
 .ink-realm[data-realm-status='current'] .ink-realm-seal {
   border: 3px double #eccca0;
   border-radius: 3px;
-  background: #78463a;
-  color: #fff1d3;
+  background: #373832;
+  color: var(--ink-gold);
 }
 .ink-realm[data-realm-status='locked'] .ink-realm-seal {
   border-style: dashed;
@@ -466,9 +470,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 4px;
+  gap: 1px;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .ink-realm-title {
   font-size: 15px;
@@ -480,7 +484,7 @@
 .ink-realm-detail {
   color: var(--ink-muted);
   font-size: 12px;
-  line-height: 1.38;
+  line-height: 1.3;
 }
 .ink-realm-status {
   display: inline-flex;
@@ -493,18 +497,16 @@
   white-space: nowrap;
 }
 .ink-realm[data-realm-status='current'] .ink-realm-status {
-  color: #ffecd4;
-  background: #78463a;
-  padding: 1px 4px;
-  border-radius: 2px;
+  color: var(--ink-gold);
+  border-block-end: 1px solid var(--ink-rule);
 }
 .ink-realm[data-realm-status='locked'] .ink-realm-status { color: var(--ink-muted); }
 .ink-realm-marks {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 8px;
+  gap: 1px 6px;
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.25;
 }
 .ink-realm-marks > span {
   display: inline-flex;
@@ -517,7 +519,7 @@
   display: block;
   width: min(100%, 110px);
   height: 2px;
-  margin-top: 4px;
+  margin-top: 2px;
   background: #9fb4a74d;
 }
 .ink-realm-progress > span {
@@ -527,10 +529,15 @@
 }
 .ink-sidebar-actions {
   border-top: 1px solid var(--ink-rule);
-  padding-top: 6px;
-  margin-top: 11px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 4px;
+  padding-top: 4px;
+  margin-top: 12px;
 }
-.ink-sidebar-actions button { width: 100%; }
+.ink-sidebar-actions button { width: 100%; min-width: 0; white-space: normal; }
+.ink-sidebar-actions button svg { flex-shrink: 0; }
+.ink-sidebar-actions #btn-quick-tu-linh-tran { grid-column: 1 / -1; }
 .ink-sidebar-actions .ink-treasury {
   color: var(--ink-gold);
   font-weight: 650;
@@ -541,13 +548,30 @@
 }
 @media (max-width: 1024px) {
   .cultivation-col-left.cultivation-ink-sidebar {
-    padding-inline: clamp(15px, 5vw, 36px) !important;
+    padding: 8px clamp(13px, 4vw, 32px) max(14px, env(safe-area-inset-bottom)) !important;
+    height: calc(100dvh - 46px) !important;
   }
   .cultivation-ink-sidebar > * {
     width: min(100%, 440px);
     margin-inline: auto;
   }
   .cultivation-ink-sidebar .ink-back { justify-content: flex-start; }
+}
+
+/* The four information folios share the landscape of the realm index. */
+.cultivation-col-right:has(> [data-folio]) {
+  padding: 14px 15px 16px;
+  border-left-color: #a1b7ac37;
+  background: linear-gradient(104deg, #111d28f4, #122630b8),
+    url('../assets/images/cultivation-ink-landscape.webp') right bottom / cover no-repeat #121e26;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+@media (max-width: 1024px) {
+  .cultivation-col-right:has(> [data-folio]) {
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom)) !important;
+    height: calc(100dvh - 46px) !important;
+  }
 }
 
 /* Filter List */

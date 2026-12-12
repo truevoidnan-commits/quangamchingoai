@@ -9,51 +9,75 @@
   font: 13px / 1.52 var(--font-sans, system-ui), sans-serif;
 }
 .sidebar {
-  --ledger: #151e29;
-  --ledger-top: #242a31;
-  --ledger-shadow: #101924;
-  --ledger-edge: #9c825754;
+  --ledger: #15232bdd;
+  --ledger-top: #1e202b;
+  --ledger-shadow: #0c121e;
+  --ledger-edge: #c7a26a3b;
+  --seal-field: #101c24bc;
+  --seal-border: #e4ba7330;
+  --seal-shade: #33271b;
+  --seal-selected: #d8b67e20;
   --ledger-gold: #edcf96;
   --ledger-ink: #ebdfca;
   --ledger-muted: #c0b7a9;
   --ledger-alert: #dcaa9e;
-  --seal-real: #b4c8d3;
-  --seal-lamp: #e9cc90;
+  --seal-real: #dfc398;
+  --seal-lamp: #efdcaa;
   --seal-training: #cbb6e0;
   --seal-empty: #a2acbb;
   overflow-wrap: anywhere;
   position: relative;
   isolation: isolate;
   color: var(--ledger-ink);
-  background: linear-gradient(148deg, var(--ledger-top) 0%, var(--ledger) 34%, var(--ledger-shadow) 100%);
+  background: var(--ledger);
   border: 1px solid var(--ledger-edge);
-  border-radius: 4px 20px 4px 4px;
-  padding: 16px 16px 8px;
+  border-radius: 6px;
+  padding: 0 10px 3px;
 }
 
 .ledgerHeader {
   position: relative;
+  inset: auto;
+  min-height: 79px;
+  height: auto;
+  margin-inline: -10px;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-bottom: 14px;
+  flex-direction: row;
+  align-items: flex-end;
+  padding: 7px 10px 8px;
+  gap: 8px;
+  border: 0;
+  border-block-end: 1px solid transparent;
+  border-radius: 5px 5px 0 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  isolation: isolate;
+}
+.ledgerHeader::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, var(--ledger-shadow) 0%, transparent 80%),
+    url('../../assets/images/cultivation-folios/kim-dan.webp') 61% 50% / cover;
+  mask-image: linear-gradient(to bottom, #000 73%, #000b 88%, transparent);
 }
 
-.ledgerHeader::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, var(--ledger-edge), transparent);
-}
 
 .ledgerMark {
+  inline-size: 34px;
+  block-size: 34px;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  color: var(--ledger-gold);
+  flex: 0 0 auto;
   border: 1px solid var(--ledger-edge);
-  border-radius: 50% 50% 48% 12%;
+  border-radius: 5px;
+  background: var(--ledger-shadow);
+  color: var(--ledger-gold);
 }
 
 .sidebar h2, .sidebar h3, .dialog h2, .dialog h3 {
@@ -64,19 +88,19 @@
   text-wrap: balance;
 }
 
-.sidebar h2 { color: var(--ledger-gold); font-size: 25px; line-height: 1.15; }
+.sidebar h2 { color: var(--ledger-gold); font-size: clamp(30px, 2.3vw, 36px); line-height: 1; text-shadow: 0 2px 8px var(--ledger-shadow); }
 .sidebar h3 { color: var(--ledger-ink); font-size: 16px; line-height: 1.25; }
 .sidebar p, .dialog p { margin: 5px 0; color: var(--muted); }
 .sidebar p { color: var(--ledger-muted); }
 
 .journey {
-  position: relative;
-  padding: 16px 12px 12px;
-  border-block: 1px solid var(--ledger-edge);
-  background: radial-gradient(ellipse at 100% 0%, #b8985420, transparent 75%);
+  padding: 6px 0 5px;
+  border: 0;
+  border-block-end: 1px solid var(--ledger-edge);
 }
 
-.journey h3 { font-size: 20px; color: var(--ledger-gold); }
+.journey h3 { font-size: 19px; color: var(--ledger-gold); }
+.journey[aria-label="Thành quả Kim Đan"] { padding-block-end: 5px; border: 0; }
 .journey .palaceInTraining { margin-top: 5px; color: var(--ledger-ink); }
 .progressReadout {
   display: flex;
@@ -99,20 +123,21 @@
   margin: 7px 0 9px;
   background: #b89d6630;
   border: 1px solid var(--ledger-edge);
-  border-radius: 2px;
+  border-radius: 4px;
 }
 .journey progress::-webkit-progress-bar { background: transparent; }
 .journey progress::-webkit-progress-value { background: #d5b173; border-radius: 1px; }
 .journey progress::-moz-progress-bar { background: #d5b173; border-radius: 1px; }
-.journey .action { display: flex; justify-content: space-between; width: 100%; margin-top: 10px; min-height: 44px; }
+.journey .action { display: flex; justify-content: space-between; width: 100%; margin-top: 5px; min-height: 44px; border-radius: 5px; }
 .journey .action:disabled { background: #ad9d7e1a; color: var(--ledger-muted); border-color: var(--ledger-edge); opacity: 1; }
 
-.sealSection { padding: 16px 0 12px; }
-.split { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 9px; }
+.sealSection { padding: 6px 0 5px; }
+.split { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; }
+.sidebar .split { position: static; height: auto; min-height: 0; padding: 0; background: none; box-shadow: none; border: 0; backdrop-filter: none; }
 .split strong { color: var(--gold); font-variant-numeric: tabular-nums; }
-.achievement { color: var(--ledger-muted); font-size: 12px; }
+.achievement { color: var(--ledger-gold); font-size: 12px; }
 .sealGrid, .sealLegend { list-style: none; padding: 0; }
-.sealGrid { display: flex; flex-wrap: wrap; justify-content: center; margin: 8px 0 7px; }
+.sealGrid { display: flex; flex-wrap: wrap; justify-content: center; gap: 0; margin: 4px 0; padding: 2px 0; background: var(--seal-field); border-block: 1px solid var(--seal-border); border-radius: 5px; }
 .sealGrid li { flex: 0 0 20%; min-width: 44px; }
 .sidebar .sealGrid button {
   display: flex;
@@ -120,12 +145,12 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 52px;
+  min-height: 49px;
   padding: 3px 0;
   gap: 2px;
   border: 0;
   background: transparent;
-  border-radius: 4px;
+  border-radius: 5px;
   color: var(--seal-color, var(--seal-empty));
   font: 600 14px / 1.05 var(--font-serif), serif;
   font-variant-numeric: tabular-nums;
@@ -137,28 +162,38 @@
 .sealFace {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-  border-radius: 50% 50% 45% 17%;
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, currentColor 29%, transparent);
+  background: var(--seal-shade);
+  box-shadow: inset 0 0 0 2px var(--seal-field);
+  border-radius: 5px;
 }
+.sealFace img {
+  width: 29px;
+  height: 28px;
+  object-fit: contain;
+}
+.sidebar button[data-kind='lamp'] .sealFace { border-radius: 50%; }
+.sidebar button[data-kind='unrealized'] .sealFace { background: transparent; }
 .sidebar button[data-kind='training'] .sealFace,
 .sidebar button[data-kind='ready'] .sealFace {
-  border-color: currentColor;
+  border-color: color-mix(in srgb, currentColor 67%, transparent);
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 .sidebar .sealGrid button:is(:hover, [aria-pressed='true']) {
-  background: color-mix(in srgb, var(--ledger-gold) 10%, transparent);
+  background: var(--seal-selected);
 }
 .sealLegend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; }
 .sealLegend li { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ledger-muted); }
 .sealLegend svg { width: 16px; height: 16px; color: var(--seal-color, var(--seal-empty)); }
 
-.ledgerTotals { padding: 12px 0 10px; border-top: 1px solid var(--ledger-edge); }
-.ledgerTotals dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 8px 0 0; }
+.ledgerTotals { padding: 5px 0 4px; border-top: 1px solid var(--ledger-edge); }
+.ledgerTotals dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; margin: 3px 0 0; }
+.ledgerTotals dl > div { min-width: 0; }
 .ledgerTotals dt { color: var(--ledger-muted); font-size: 12px; }
-.ledgerTotals dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
-.ledgerActions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 6px; border-top: 1px solid var(--ledger-edge); }
+.ledgerTotals dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ledgerActions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 4px; border-top: 1px solid var(--ledger-edge); }
 .sidebar .atlasLink, .sidebar .resetLink {
   display: inline-flex;
   align-items: center;
@@ -172,6 +207,21 @@
 .sidebar .atlasLink { color: var(--ledger-gold); font-weight: 650; }
 .sidebar .resetLink { color: var(--ledger-alert); font-size: 12px; }
 .sidebar :is(.atlasLink, .resetLink):hover { background: #ffffff0a; text-decoration: underline; text-underline-offset: .2em; }
+
+@media (min-width: 1025px) {
+  .ledgerHeader { min-height: 96px; }
+  .journey { padding-block: 12px; }
+  .journey[aria-label='Thành quả Kim Đan'] { padding-block: 8px; }
+  .journey progress { margin-block: 12px 16px; }
+  .sealSection { padding-block: 9px 10px; }
+  .sealGrid { row-gap: 4px; margin-block: 7px; padding-block: 4px; }
+  .sidebar .sealGrid button { min-height: 57px; }
+  .sealFace { width: 36px; height: 36px; }
+  .sealFace img { width: 33px; height: 32px; }
+  .ledgerTotals { padding-block: 9px 9px; }
+  .ledgerTotals dl { row-gap: 6px; }
+  .ledgerActions { padding-block: 4px; }
+}
 
 .dialog progress {
   display: block; width: 100%; height: 6px; margin-top: 7px; accent-color: #bfa471;

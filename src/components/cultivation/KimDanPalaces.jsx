@@ -132,7 +132,11 @@ export function KimDanSidebar({ cultivation, selected, onSelect, onAtlas, onRead
             <li key={palace.index}>
               <button type="button" data-kind={palace.kind} aria-pressed={selected === palace.index}
                 aria-label={`Cung ${palace.number} · ${palace.name} · ${palace.status}`} onClick={() => onSelect(palace.index)}>
-                <span className={styles.sealFace}><SealGlyph kind={palace.kind} /></span>
+                <span className={styles.sealFace}>
+                  {palace.real && palace.art.id !== 'hu-cung' ? (
+                    <img src={palace.art.url} alt="" width={palace.art.width} height={palace.art.height} loading="lazy" />
+                  ) : <SealGlyph kind={palace.kind} />}
+                </span>
                 <span>{palace.number}</span>
               </button>
             </li>

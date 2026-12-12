@@ -6,10 +6,8 @@
 
 import { THAN_PHAM_AI_ICONS, LAMP_THAN_PHAM_AI_ICONS } from './artifactIcons';
 import { DAO_ANH_LIST, getDaoAnhEvolutionImage } from './daoAnhData';
-import bgTrucCoGalaxy from '../assets/images/truc_co_galaxy_bg.jpg';
+import foundationLandscape from '../assets/images/cultivation-folios/son-xuyen-dao-co.webp';
 import bgGodCosmicEye from '../assets/images/bg_god_cosmic_eye.jpg';
-import imgHuyetHoGod from '../assets/images/huyet_ho_god.webp';
-import imgLongKinhGod from '../assets/images/long_kinh_god.webp';
 import imgTuTuongWheelFlow from '../assets/images/tu_tuong_wheel_flow.jpg';
 
 import { fetchAndCacheImage } from './persistentImageCache';
@@ -31,7 +29,7 @@ export function startBackgroundPrefetch() {
   });
 
   // 2. Core Backgrounds
-  [bgTrucCoGalaxy, bgGodCosmicEye, imgHuyetHoGod, imgLongKinhGod, imgTuTuongWheelFlow].forEach((url) => {
+  [foundationLandscape, bgGodCosmicEye, imgTuTuongWheelFlow].forEach((url) => {
     if (url && !urlQueue.includes(url)) urlQueue.push(url);
   });
 
