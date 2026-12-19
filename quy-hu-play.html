@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="vi"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quy Hư · Hành trình nghiệm thu</title>
+<script type="importmap">{"imports":{"/src/context/CultivationContext.jsx":"/scripts/quy-hu-play.mjs"}}</script>
+<script>
+ // Data catalogs may look for optional user overrides on import. Expose only this preview's slot.
+ ;(() => {
+   const store = window.localStorage, slot = 'qh.play.local.v1'
+   Object.defineProperty(window, 'localStorage', {value:Object.freeze({
+     getItem: k => k === slot ? store.getItem(k) : null,
+     setItem(k,v) { if(k !== slot) throw Error('Sai vùng lưu'); store.setItem(k,v) },
+     removeItem(k) { if(k !== slot) throw Error('Sai vùng lưu'); store.removeItem(k) }
+   })})
+ })()
+</script>
+</head><body><div id="root"></div><script type="module" src="/scripts/quy-hu-play.jsx"></script></body></html>

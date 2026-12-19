@@ -1,3 +1,4 @@
+import { safeJourneyState, ownsProgress } from '../quyHu.js';
 /**
  * src/lib/sync/autoSync.js
  * Đồng bộ hai chiều tự động cho Phase 2 (Ưu tiên việc nhẹ trước, truyện nặng sau).
@@ -46,6 +47,7 @@ import {
   deleteNovelDB,
 } from '../db.js';
 import {
+  storeCultivationPull,
   backupCultivationState,
   cloudNovelContentChanged,
   normalizeTitle,
@@ -94,6 +96,18 @@ let _cachedUserId = null;
 
 export function setCachedUserIdForTesting(id) {
   _cachedUserId = id;
+}
+
+const accountListeners = new Set();
+export function subscribeCultivationAccount(listener) {
+  accountListeners.add(listener);
+  return () => accountListeners.delete(listener);
+}
+
+function setCultivationAccount(id) {
+  if (_cachedUserId === id) return;
+  _cachedUserId = id;
+  for (const notify of accountListeners) notify();
 }
 
 export function getCachedUserId() {
@@ -301,6 +315,8 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
       return { skipped: true, reason: 'cultivation_update_pending' };
     }
     const localState = getCultivationState();
+    if (!safeJourneyState(localState) || !safeJourneyState(cloudCult.state)) return { skipped:true, reason:'invalid_quy_hu' };
+    if (!ownsProgress(localState,userId) || !ownsProgress(cloudCult.state,userId)) return { skipped:true, reason:"quy_hu_owner" };
     const localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
       ? localState._seq
       : (typeof localState?._rev === 'number' ? localState._rev : 0);
@@ -336,20 +352,9 @@ export async function pullCultivationBeforeMeditation(customSupabase = null, { t
       // Nếu local pending ĐÃ tăng (localPending !== lastSyncedPending):
       // BẢO LƯU localPending, và GIỮ NGUYÊN lastSyncedPending để cờ bẩn tiếp tục bật,
       // tuyệt đối KHÔNG ghi nhận localPending vào lastSyncedPending khi Cloud chưa commit!
-      let syncedPending = lastSyncedPending;
-      if (localPending === lastSyncedPending) {
-        syncedPending = cloudPending;
-        try {
-          localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(cloudPending));
-        } catch {}
-      } else {
-        syncedPending = lastSyncedPending;
-      }
-
-      try {
-        localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cloudState));
-      } catch {}
-
+      const adoptTimer = localPending === lastSyncedPending;
+      const syncedPending = adoptTimer ? cloudPending : lastSyncedPending;
+      storeCultivationPull(cloudState, adoptTimer ? cloudPending : undefined);
       clearCultivationConflictState();
 
       ledger.cultivation = {
@@ -433,7 +438,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     }
     session = s;
     if (session?.user?.id) {
-      _cachedUserId = session.user.id;
+      setCultivationAccount(session.user.id);
     }
   } catch (err) {
     releaseSyncLock();
@@ -621,7 +626,7 @@ export async function runAutoSync(customSupabase = null, options = {}) {
     refreshSyncLock();
 
     // D. Đồng bộ Tu Vi (Cultivation - chỉ hồ sơ Thật)
-    let skipCultivation = false;
+    let skipCultivation = !ownsProgress(localCultivation,userId) || !ownsProgress(cloudCultivation?.state,userId);
 
     // 1. Kiểm tra trạng thái xung đột tồn đọng trước đó: bảo tồn tuyệt đối, không ghi đè, không tự xóa
     const existingConflictState = getCultivationConflictState();
@@ -694,8 +699,8 @@ export async function runAutoSync(customSupabase = null, options = {}) {
       }
     }
 
-    if (!skipCultivation && getActiveProfile() === 'real') {
-      const localState = getCultivationState('real');
+    const localState = !skipCultivation && getActiveProfile() === 'real' ? getCultivationState('real') : null;
+    if (localState && safeJourneyState(localState) && safeJourneyState(cloudCultivation?.state) && ownsProgress(localState,userId) && ownsProgress(cloudCultivation?.state,userId)) {
       let localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
         ? localState._seq
         : (typeof localState?._rev === 'number' ? localState._rev : 0);
@@ -752,37 +757,30 @@ export async function runAutoSync(customSupabase = null, options = {}) {
         // Nếu local pending ĐÃ tăng (localPending !== lastSyncedPending):
         // BẢO LƯU localPending, và GIỮ NGUYÊN lastSyncedPending để cờ bẩn tiếp tục bật,
         // tuyệt đối KHÔNG ghi nhận localPending vào lastSyncedPending khi Cloud chưa commit!
-        let syncedPending = lastSyncedPending;
-        if (localPending === lastSyncedPending) {
-          syncedPending = cloudPending;
-          try {
-            localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(cloudPending));
-          } catch {}
-        } else {
-          syncedPending = lastSyncedPending;
-        }
-
         try {
-          localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cloudState));
-        } catch {}
+          const adoptTimer = localPending === lastSyncedPending;
+          const syncedPending = adoptTimer ? cloudPending : lastSyncedPending;
+          storeCultivationPull(cloudState, adoptTimer ? cloudPending : undefined);
+          clearCultivationConflictState();
 
-        clearCultivationConflictState();
+          ledger.cultivation = {
+            lastSyncedRev: cloudRev,
+            lastSyncedLocalSeq: cloudState._seq,
+            lastSyncedPending: syncedPending,
+            lastCloudUpdatedAt: cloudCultivation.updated_at || Date.now(),
+            conflictPending: false,
+          };
 
-        ledger.cultivation = {
-          lastSyncedRev: cloudRev,
-          lastSyncedLocalSeq: cloudState._seq,
-          lastSyncedPending: syncedPending,
-          lastCloudUpdatedAt: cloudCultivation.updated_at || Date.now(),
-          conflictPending: false,
-        };
-
-        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-          window.dispatchEvent(new CustomEvent('cultivation_updated', { detail: cloudState }));
-          if (!isOwnCultDevice && cloudCultivation?.device_id) {
-            window.dispatchEvent(new CustomEvent('cultivation_cloud_applied', {
-              detail: { rev: cloudRev, fromDeviceId: cloudCultivation.device_id }
-            }));
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('cultivation_updated', { detail: cloudState }));
+            if (!isOwnCultDevice && cloudCultivation?.device_id) {
+              window.dispatchEvent(new CustomEvent('cultivation_cloud_applied', {
+                detail: { rev: cloudRev, fromDeviceId: cloudCultivation.device_id }
+              }));
+            }
           }
+        } catch (error) {
+          errors.push('Không lưu được bản tu luyện từ cloud.');
         }
       } else if (!isCloudChanged && isLocalChanged) {
         const lastPendingPushAt = ledger.cultivation?.lastPendingPushAt || 0;
@@ -1355,7 +1353,7 @@ export function initAutoSync(customSupabase = null) {
   if (client?.auth) {
     client.auth.getSession().then(({ data: { session } }) => {
       if (session?.user?.id) {
-        _cachedUserId = session.user.id;
+        setCultivationAccount(session.user.id);
         startRealtime(client, session.user.id).catch(() => {});
       }
     }).catch(() => {});
@@ -1364,11 +1362,11 @@ export function initAutoSync(customSupabase = null) {
       try {
         client.auth.onAuthStateChange((event, session) => {
           if (event === 'SIGNED_OUT' || !session?.user) {
-            _cachedUserId = null;
+            setCultivationAccount(null);
             stopRealtime();
           } else if (session?.user?.id) {
             const prevUserId = _cachedUserId;
-            _cachedUserId = session.user.id;
+            setCultivationAccount(session.user.id);
             if (event === 'SIGNED_IN' || (event === 'INITIAL_SESSION' && session?.user)) {
               if (canEnableRealtime()) {
                 startRealtime(client, session.user.id).catch(() => {});

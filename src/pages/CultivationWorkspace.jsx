@@ -1,7 +1,10 @@
+import { getCachedUserId, subscribeCultivationAccount } from '../lib/sync/autoSync';
+import { ownsProgress, safeJourneyState } from '../lib/quyHu';
 import Icon, { toIconKey } from '../components/ui/Icon';
 import React, { useState, useEffect } from 'react';
 import { useCultivationContext } from '../context/CultivationContext';
-import { getActiveProfile } from '../lib/cultivation';
+import QuyHu, { Threshold } from '../components/cultivation/QuyHu';
+import { getActiveProfile, mutateQuyHu } from '../lib/cultivation';
 import RealmTimeline from '../components/cultivation/RealmTimeline';
 import SidePanelInfo from '../components/cultivation/SidePanelInfo';
 import { KimDanAtlas, KimDanPalaceDetail } from '../components/cultivation/KimDanPalaces';
@@ -46,6 +49,15 @@ export default function CultivationWorkspace() {
   const [kimAtlas, setKimAtlas] = useState(false);
   const [isSwapMode, setIsSwapMode] = useState(false);
 
+  const [vision, setVision] = useState(false);
+  const [error, setError] = useState('');
+  const profile = getActiveProfile();
+  const userId = React.useSyncExternalStore(subscribeCultivationAccount, getCachedUserId);
+  const select = target => {
+    const ok = mutateQuyHu(cultivation, profile, target, getCachedUserId());
+    setError(ok ? '' : 'Không thể lưu. Vui lòng kiểm tra lại hồ sơ.');
+    if (ok && (target === 'enter' || target === 'ascend' || target === 'create')) setVision(target);
+  };
   const currentRealm = cultivation?.realm || 'truc_co';
   const activeView = activeRealmView || currentRealm;
 
@@ -76,6 +88,25 @@ export default function CultivationWorkspace() {
       navigate('/', { replace: true });
     }
   };
+
+  if (profile === 'real' && !ownsProgress(cultivation,userId)) {
+    return <section className="qh threshold"><button onClick={handleSmartBack}>← Quay lại</button><p>Hãy đăng nhập đúng tài khoản để mở Quy Hư.</p></section>;
+  }
+  if (!safeJourneyState(cultivation)) {
+    return <section className="qh threshold" role="alert"><button onClick={handleSmartBack}>← Quay lại</button>
+      <p>Dữ liệu Quy Hư chưa đầy đủ. Tiến độ được giữ nguyên. Hãy kiểm tra bản sao lưu trước khi tiếp tục.</p>
+    </section>;
+  }
+  if (currentRealm === 'quy_hu') {
+    return <>
+      <QuyHu key={profile + '-' + cultivation.quyHu.stage} profile={profile} owner={cultivation.quyHuOwner} q={cultivation.quyHu} select={select} vision={vision} error={error}
+        back={<button onClick={handleSmartBack}>← Quay lại</button>}
+        tools={<><ProfileSwitcher compact />
+          <button onClick={() => navigate('/sanctum')}>Tàng Bảo Điện</button>
+          <button onClick={() => setBackupModalOpen(true)}>Xuất Sao Lưu Tu Vi</button></>} />
+      {backupModalOpen && <CultivationBackupModal isOpen onClose={() => setBackupModalOpen(false)} />}
+    </>;
+  }
 
   const canSwap = mobileTab === 'visualizer' && (activeView === 'nguyen_anh' || activeView === 'gia_anh');
   const isSwapActive = canSwap && isSwapMode;
@@ -204,6 +235,8 @@ export default function CultivationWorkspace() {
 
       {/* 3. RIGHT COLUMN: Inspector & Actions Panel */}
       <div className={`cultivation-col-right ${mobileTab === 'actions' ? 'mobile-show' : ''}`}>
+        {currentRealm === 'linh_tang' && activeView === currentRealm && cultivation.linhTangs?.every(g => g.isGateOpen) &&
+          <><Threshold state={cultivation} onEnter={() => select('enter')} />{error && <p role="alert">{error}</p>}</>}
         <SidePanelInfo 
           setTribulationModalData={setTribulationModalData} 
           setBreakthroughModalData={setBreakthroughModalData}

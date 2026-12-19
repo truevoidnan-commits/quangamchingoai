@@ -1,3 +1,5 @@
+import { reconcile } from './divineRegistry.js'
+import { safeJourneyState, unite, unity, queueUnityFilm, openHeavens, foundWorld, heavens, ascend, manifestations, allowed, credit, enter, inherit, ownsProgress, stages, summarize } from './quyHu.js'
 /**
  * Hệ thống Tu Vi, Chiến Lực & Thất Thập Nhị Huyền Môn Mệnh Đăng (72 Mệnh Đăng) – Thiên Cơ Lâu
  *
@@ -1038,7 +1040,7 @@ function resetLinhTangProgress(state) {
 
 function discardSuspendedLinhTang(state) {
   if (!state.linhTangSuspended) return;
-  if (state.realm !== 'linh_tang') resetLinhTangProgress(state);
+  if (state.realm !== 'linh_tang' && state.realm !== 'quy_hu') resetLinhTangProgress(state);
   delete state.linhTangSuspended;
 }
 
@@ -1053,10 +1055,18 @@ export function getCultivationState(profile = getActiveProfile()) {
     if (!raw) return { ...DEFAULT_STATE, _rev: 0, _updatedAt: 0 };
     const parsed = JSON.parse(raw);
     const state = { ...DEFAULT_STATE, ...parsed };
+    if (state.realm === 'quy_hu') {
+      if (!safeJourneyState(state)) return state;
+      reconcile(state);
+    }
     discardSuspendedLinhTang(state);
     state.linhTangBreakthroughExp = getLinhTangBreakthroughExp(state);
     if (typeof state._rev !== 'number' || isNaN(state._rev)) state._rev = 0;
     if (typeof state._seq !== 'number' || isNaN(state._seq)) state._seq = state._rev;
+    if (state.realm === 'linh_tang') {
+      const entry = state.quyHuEntry
+      state.quyHuEntry = Number.isSafeInteger(entry) && entry >= 0 && entry <= 300000 ? entry : 0
+    }
     if (typeof state._updatedAt !== 'number' || isNaN(state._updatedAt)) state._updatedAt = 0;
 
     // Tự động chuyển đổi dữ liệu cũ (Legacy Items Migration)
@@ -1078,7 +1088,10 @@ export function getCultivationState(profile = getActiveProfile()) {
           const slotId = i + 1;
           const costs = getLinhTangCosts(slotId);
           const existing = existingMap.get(slotId);
-          const da = state.daoAnhs.find(item => item.id === existing?.sourceDaoAnhId) || top5DaoAnhs[i];
+          // An existing gate must never inherit a different Dao Anh by list rank.
+          const da = existing
+            ? state.daoAnhs.find(item => item?.id && item.id === existing.sourceDaoAnhId)
+            : top5DaoAnhs[i];
           const originName = getLinhTangNameFromDaoAnh(da, i);
 
           if (existing?.isInitialized === false || (!existing && Array.isArray(parsed.linhTangs))) {
@@ -1377,6 +1390,14 @@ export function getTotalCombatPowerAnh(state) {
  */
 export function getCombatPowerDisplay(state) {
   if (!state) state = getCultivationState();
+  if (!safeJourneyState(state)) return 'Quy Hư';
+  if (state.realm === 'quy_hu' && state.quyHu?.stage === 4) {
+    const view=unity(state.quyHu)
+    return view.complete?'Quy Hư Đại Viên Mãn':view.count+' Đại Vực'
+  }
+  if (state.realm === 'quy_hu' && state.quyHu?.stage === 3) return heavens(state.quyHu).complete + ' Tiểu Thế Giới';
+  if (state.realm === 'quy_hu' && state.quyHu?.stage === 2) return manifestations(state.quyHu).complete + ' Pháp Tướng';
+  if (state.realm === 'quy_hu' && state.quyHu?.stage === 1) return summarize(state.quyHu).total + ' Đạo Ngân';
 
   if (state.realm === 'ngung_khi') {
     const theLvl = state.ngungKhiTheLevel || state.ngungKhiLevel || 1;
@@ -1483,6 +1504,30 @@ export function isGrandCompletion(state) {
   return false;
 }
 
+export function mutateQuyHu(snapshot, profile, target, userId) {
+  if (profile !== getActiveProfile()) return false
+  const state = getCultivationState(profile)
+  if (!safeJourneyState(state)) return false
+  if (profile === 'real' && !ownsProgress(state,userId)) return false
+  if (profile === 'real' && userId) state.quyHuOwner = userId
+  if (state._seq !== snapshot._seq || state._updatedAt !== snapshot._updatedAt || state.realm !== snapshot.realm) return false
+  if (target === 'unite') {
+    if (state.realm!=='quy_hu' || !unite(state.quyHu)) return false
+  } else if (target === 'create') {
+    if (state.realm!=='quy_hu' || !openHeavens(state.quyHu)) return false
+  } else if (target?.type==='found') {
+    if (state.realm!=='quy_hu' || !foundWorld(state.quyHu,target)) return false
+  } else if (target === 'ascend') {
+    if (state.realm!=='quy_hu' || !ascend(state.quyHu)) return false
+  } else if (target === 'enter') {
+    if (!enter(state)) return false
+  } else {
+    if (state.realm !== 'quy_hu' || !allowed(state.quyHu,target) || state.quyHu.target === target) return false
+    state.quyHu.target = target
+  }
+  return saveCultivationState(state)
+}
+
 /**
  * TÍCH LŨY EXP TU VI KHI ĐỌC TRUYỆN
  * - Mỗi chu kỳ đọc đủ 60s: nhận 50–100 Tu Vi, 200–300 ở Giả Anh / Nguyên Anh, 300–400 ở Linh Tàng.
@@ -1490,9 +1535,30 @@ export function isGrandCompletion(state) {
  * - Cơ chế Bảo Hiểm (Pity): Sau 45 chu kỳ liên tiếp chưa rơi đồ, kích hoạt 100% nhận 1 Thần Vật chưa có.
  * - Cơ chế Uẩn Tích Bình Cảnh (storedExp): Khi đạt ngưỡng tối đa của cảnh giới mà chưa đột phá, Tu Vi không bị mất mà uẩn tích lại, xả ra ngay khi phá cảnh thành công!
  */
-export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
+export function addReadingProgress(novelId, chapterId, wordCount = 2000, tick = Date.now(), userId) {
   const state = getCultivationState();
   const isLinhTang = state.realm === 'linh_tang';
+  if (state.realm === 'quy_hu' || (isLinhTang && inherit(state))) {
+    const empty = { state, gainedExp:0, gainedThienMenh:0 }
+    if (!safeJourneyState(state)) return empty
+    if (!novelId || typeof novelId !== 'string' || novelId === 'debug_novel' || chapterId == null || chapterId === '' ||
+        !Number.isSafeInteger(tick) || tick <= (state.quyHuLastTick || 0)) return empty
+    if (getActiveProfile() === 'real') {
+      if (!ownsProgress(state,userId)) return empty
+      if (userId) state.quyHuOwner = userId
+    }
+    const [min,max] = isLinhTang ? [MIN_LINH_TANG_READING_EXP,MAX_LINH_TANG_READING_EXP] : (stages[state.quyHu?.stage-1] || stages[0]).rate
+    const amount = min + Math.floor(Math.random()*(max-min+1))
+    const gainedExp = isLinhTang ? Math.min(amount,300000-state.quyHuEntry)
+      : state.quyHu ? credit(state.quyHu,amount) : 0
+    if (isLinhTang) state.quyHuEntry += gainedExp
+    state.quyHuLastTick = tick
+    state.readChapterIds = {...state.readChapterIds, [novelId+'_'+chapterId]:tick}
+    state.chaptersReadCount = Object.keys(state.readChapterIds).length
+    if (!saveCultivationState(state)) return {...empty,state:getCultivationState(),saveFailed:true}
+    if (gainedExp && state.quyHu?.stage===4) queueUnityFilm(getActiveProfile(),state.quyHuOwner,state.quyHu)
+    return {state,gainedExp,gainedThienMenh:0}
+  }
   if (isLinhTang && (typeof novelId === 'number' || novelId === 'debug_novel')) {
     return { state, gainedExp: 0, gainedThienMenh: 0 };
   }
@@ -1931,6 +1997,7 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000) {
  */
 export function absorbLifeLamp(lampId, targetSlot = null) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
 
   if (state.realm === 'ngung_khi') {
     throw new Error('Cảnh giới Ngưng Khí chưa thể hấp thụ Mệnh Đăng.');
@@ -2066,6 +2133,7 @@ export function absorbLifeLamp(lampId, targetSlot = null) {
  */
 export function unequipLifeLamp(slotOrLampId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   if (!state.absorbedLamps || state.absorbedLamps.length === 0) {
     throw new Error('Chưa khảm nạp Mệnh Đăng nào để tháo.');
   }
@@ -2281,6 +2349,7 @@ function applyExpBurn(state, deficitExp = 10000) {
  */
 export function refineLampForExp(lampId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   const lamp = LIFE_LAMPS.find(l => l.id === lampId);
   if (!lamp) throw new Error('Mệnh Đăng không tồn tại.');
 
@@ -2320,6 +2389,7 @@ export const sellLamp = refineLampForExp;
  */
 export function buyLampWithExp(lampId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   const lamp = LIFE_LAMPS.find(l => l.id === lampId);
   if (!lamp) throw new Error('Mệnh Đăng không tồn tại.');
 
@@ -2557,6 +2627,7 @@ export function getPalaceNameFromArtifact(artifact, palaceIdx = 0, allAnchors = 
  */
 export function anchorPalaceWithArtifact(palaceIndex, artifactId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   if (state.realm !== 'kim_dan' && state.realm !== 'gia_anh' && state.realm !== 'nguyen_anh') {
     throw new Error('Chỉ cảnh giới Kim Đan mới có thể khảm nạm Vật Trấn Áp vào Thiên Cung.');
   }
@@ -2668,6 +2739,7 @@ export function anchorPalaceWithArtifact(palaceIndex, artifactId) {
  */
 export function swapAnchoredArtifact(palaceIndex, newArtifactId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   if (state.realm === 'linh_tang') {
     throw new Error('Đã nhập Linh Tàng, Đạo Anh đã gắn với Bí Tàng, không thể đổi Vật Trấn Áp.');
   }
@@ -2838,6 +2910,7 @@ export function swapAnchoredArtifact(palaceIndex, newArtifactId) {
  */
 export function refineArtifactForExp(artifactId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   const art = SUPPRESSING_ARTIFACTS.find(a => a.id === artifactId);
   if (!art) throw new Error('Vật Trấn Áp không tồn tại.');
 
@@ -2889,6 +2962,7 @@ export function refineArtifactForExp(artifactId) {
  */
 export function buyArtifactWithExp(artifactId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   const art = SUPPRESSING_ARTIFACTS.find(a => a.id === artifactId);
   if (!art) throw new Error('Vật Trấn Áp không tồn tại.');
 
@@ -2917,6 +2991,7 @@ export const sellArtifact = refineArtifactForExp;
  */
 export function refineMultipleItemsForExp({ lampIds = [], artifactIds = [] }) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   const isNguyenAnhStage = state.realm === 'gia_anh' || state.realm === 'nguyen_anh';
   let totalGainedExp = 0;
   let totalGainedTM = 0;
@@ -3636,6 +3711,7 @@ export function injectExpToDaoAnh(daoAnhId, amount = 1000) {
 
 export function swapDaoAnhPositions(idOrIndex1, idOrIndex2) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   if (!state.daoAnhs || state.daoAnhs.length < 2) {
     throw new Error('Cần tối thiểu 2 Đạo Anh để hoán đổi vị trí.');
   }
@@ -3818,6 +3894,7 @@ export function dismissPromptAllDaoAnhFull() {
  */
 export function attemptTribulationSingle(daoAnhId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   const da = (state.daoAnhs || []).find(d => 
     d.id === daoAnhId || 
     d.palaceIndex === daoAnhId || 
@@ -3921,6 +3998,7 @@ export function attemptTribulationSingle(daoAnhId) {
  */
 export function attemptTribulationAll() {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   if (!state.daoAnhs || state.daoAnhs.length === 0) {
     throw new Error('Chưa có Đạo Anh nào.');
   }
@@ -4189,6 +4267,9 @@ export function descendFromLinhTang() {
 
   state.realm = 'nguyen_anh';
   resetLinhTangProgress(state);
+  delete state.quyHuEntry;
+  delete state.quyHuOwner;
+  delete state.quyHuLastTick;
   state.linhTangRebirthId = nanoid(24);
   state.logs.unshift({
     text: '[NGÃ CẢNH] Trở về Nguyên Anh Ngũ Kiếp Đại Viên Mãn. Thành quả Linh Tàng đã được đặt lại.',
@@ -4422,6 +4503,7 @@ export function initNextLinhTang(tangIndex, artifactOrName) {
  */
 export function dropDaoAnhKiep(daoAnhId) {
   const state = getCultivationState();
+  if (state.realm === 'quy_hu') throw new Error('Đã nhập Quy Hư.');
   if (state.realm !== 'nguyen_anh' && state.realm !== 'gia_anh') {
     throw new Error('Chỉ có thể đánh rơi kiếp ở cảnh giới Giả Anh / Nguyên Anh.');
   }
@@ -4597,6 +4679,7 @@ export function setTargetLinhTangIndex(tangIndex) {
  * - Linh Tàng X Tạng
  */
 export function getRealmDisplayName(state) {
+  if (state?.realm === 'quy_hu') return 'Quy Hư · '+(stages[state.quyHu?.stage-1] || stages[0]).name
   if (!state) state = getCultivationState();
 
   if (state.realm === 'ngung_khi') {

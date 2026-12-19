@@ -1,0 +1,80 @@
+.qh .path-tabs {display:flex;align-items:center;justify-content:center;gap:12px;flex:none;
+  background:linear-gradient(#060d19d9,transparent);position:relative;z-index:4}
+.qh .path-tabs button,.qh .tk-reviews button {min-height:42px;padding:6px 14px;color:#bed0d7;font:600 15px var(--serif)}
+.qh .path-tabs button[aria-pressed=true],.qh .path-tabs button:hover {color:#ffe5ad;
+  background:radial-gradient(ellipse at bottom,#f4bf6130,transparent 72%);
+  border-image:linear-gradient(90deg,transparent,#ebcd8e,transparent) 1;border-bottom:1px solid}
+.qh .path-tabs::before,.qh .path-tabs::after {content:'';width:14%;height:1px;background:linear-gradient(90deg,transparent,var(--line))}
+.qh .path-tabs::after {rotate:180deg}
+.qh .land.divine-land {background:#100e20 url('../../assets/images/thien-khai/divine.webp') center 68%/cover}
+.qh .divine-land::before {content:none}
+.divine-court {position:relative;isolation:isolate;flex:1 0 510px;overflow:hidden}
+.qh .divine-court button {position:absolute;translate:-50% -50%;width:30%;left:20%;top:32%;
+  display:grid;justify-items:center;align-content:center;isolation:isolate;color:#fff3d9;
+  text-shadow:0 2px 4px #040412,0 0 8px #000;font:500 clamp(14px,1vw,17px) var(--serif)}
+.qh .divine-court button:nth-child(2) {left:50%;top:24%}
+.qh .divine-court button:nth-child(3) {left:80%}
+.qh .divine-court button:nth-child(4) {left:33%;top:73%}
+.qh .divine-court button:nth-child(5) {left:67%;top:73%}
+.divine-court button::before,.divine-court button::after {content:'';position:absolute;inset:-28% -26% 0%;
+  pointer-events:none;z-index:-1;background:var(--vista) center/cover;opacity:.76;
+  mask-image:radial-gradient(ellipse closest-side,black 22%,transparent 94%)}
+.divine-court button::after {background:radial-gradient(ellipse closest-side,var(--light),transparent 85%);mix-blend-mode:screen;opacity:.38}
+.divine-court button[data-state=empty]::before {opacity:.26}
+.divine-court button[data-state=partial]::before {opacity:.59}
+.divine-court button:is(:hover,:focus-visible,[aria-pressed=true])::after {opacity:.84}
+.divine-court .vh-seal {width:min(71%,22vh,232px);aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 4px 10px #040311)}
+.qh .divine-court strong {margin-top:7px;line-height:1.55;font:inherit;letter-spacing:.025em}
+.qh .divine-court small {color:#e1dacf;font:400 clamp(11px,.78vw,13px)/1.6 var(--serif)}
+.qh .divine-court [aria-pressed=true] strong {color:#ffdc93;text-decoration:underline;text-underline-offset:4px}
+.qh .land>.goal {display:none}
+.qh .divine-book progress {margin-bottom:2px}
+@media(max-width:900px){
+  .qh .land>.goal {display:flex;background:transparent;min-height:36px;padding:4px 6px}
+  .qh .land>.goal b {font-size:12px;font-weight:500}
+  .qh .path-tabs {gap:0}
+  .qh .path-tabs button {font-size:14px}
+  .divine-court {flex:none;height:clamp(550px,141vw,790px)}
+  .qh .divine-court button:nth-child(n) {width:44%;left:26%;top:18%}
+  .qh .divine-court button:nth-child(2) {left:74%}
+  .qh .divine-court button:nth-child(3) {left:50%;top:49%}
+  .qh .divine-court button:nth-child(4) {top:80%}
+  .qh .divine-court button:nth-child(5) {left:74%;top:80%}
+  .divine-court button::before,.divine-court button::after {inset:-19% -22% -12%}
+  .divine-court .vh-seal {width:min(29vw,145px)}
+}
+
+.dj-scene {position:relative;isolation:isolate;aspect-ratio:16/9;width:100%;overflow:hidden;
+  background:#090d19 url('../../assets/images/thien-khai/void.webp') center/cover}
+.dj-scene canvas{display:block;width:100%;height:100%}
+.dj-scene img{display:none}
+.dj-scene[data-stage="1"]{background:radial-gradient(ellipse closest-side,color-mix(in srgb,var(--accent) 15%,transparent),transparent),url('../../assets/images/thien-khai/void.webp') center/cover}
+.divine-court[data-tier="1"] button::before{content:none}
+.divine-court[data-tier="1"] .vh-seal{mask-image:linear-gradient(to top,black var(--amount),#0004 calc(var(--amount) + 16%))}
+.divine-court[data-tier="2"] button::before{inset:-24% -6% -4%;opacity:.93;mask-image:radial-gradient(ellipse closest-side,black 44%,transparent)}
+.divine-court[data-tier="2"] .vh-seal{width:min(44%,15vh);margin-top:min(16%,3vh);filter:drop-shadow(0 2px 7px #080512)}
+.divine-court[data-tier="3"] button::before,.divine-court[data-tier="3"] button::after{content:none}
+.qh .divine-court[data-tier="3"] button{grid-template-columns:minmax(0,1fr)}
+.dj-province{width:111%;aspect-ratio:1.68;background:var(--vista) center/cover;mask-image:radial-gradient(ellipse closest-side,black 54%,transparent)}
+@media(min-width:901px){
+ .qh .divine-court[data-tier="2"] button{height:27%;grid-template-columns:minmax(0,1fr)}
+ .qh .divine-court[data-tier="2"] button:nth-child(1){left:20%;top:28%;width:26%}
+ .qh .divine-court[data-tier="2"] button:nth-child(2){left:25%;top:72%;width:26%}
+ .qh .divine-court[data-tier="2"] button:nth-child(3){left:50%;top:44%;width:30%}
+ .qh .divine-court[data-tier="2"] button:nth-child(4){left:79%;top:23%;width:24%}
+ .qh .divine-court[data-tier="2"] button:nth-child(5){left:80%;top:66%;width:26%}
+ .divine-court[data-tier="2"] button::before{inset:-50% -31% -33%;opacity:.78;mask-image:radial-gradient(ellipse closest-side,#000 18%,#0009 57%,transparent)}
+ .divine-court[data-tier="2"] .vh-seal{width:min(43%,13vh,135px);margin-top:0}
+ .dj-province{max-width:39vh}
+}
+@media(max-width:900px){
+ .qh .divine-court[data-tier="2"] button:nth-child(n){height:27%;width:43%;grid-template-columns:minmax(0,1fr)}
+ .qh .divine-court[data-tier="2"] button:nth-child(1){left:24%;top:20%}
+ .qh .divine-court[data-tier="2"] button:nth-child(2){left:76%;top:16%}
+ .qh .divine-court[data-tier="2"] button:nth-child(3){top:49%;width:49%}
+ .qh .divine-court[data-tier="2"] button:nth-child(4){left:25%;top:82%}
+ .qh .divine-court[data-tier="2"] button:nth-child(5){left:75%;top:78%}
+ .divine-court[data-tier="2"] .vh-seal{width:min(50%,16dvh,110px);margin-top:0}
+ .divine-court[data-tier="2"] button::before{inset:-34% -20% -14%;opacity:.78}
+}
+@media(max-width:900px){.dj-province{max-width:min(224px,36vw)}}

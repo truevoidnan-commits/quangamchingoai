@@ -8,7 +8,7 @@ import sharp from 'sharp';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '../dist');
-const outDir = path.resolve(__dirname, '../docs/ui-redesign/realms-polish');
+const outDir = process.env.LINH_TANG_SCREENSHOTS || path.resolve(__dirname, '../docs/ui-redesign/realms-polish');
 
 if (!fs.existsSync(outDir)) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -119,7 +119,8 @@ async function run() {
       const audit = await page.evaluate((expectedMinHeight) => {
         const text = document.body.innerText;
         const hasRedundantTitle = text.includes('NGŨ ĐẠI BÍ TÀNG KHAI THIÊN');
-        const reassignBtn = Array.from(document.querySelectorAll('button')).find(b => b.innerText.includes('Tùy Chỉnh 5 Đạo Anh'));
+        const reassignBtn = Array.from(document.querySelectorAll('section[aria-label="Hành động"] button'))
+          .find(b => b.textContent.trim() === 'Tùy chỉnh Bí Tàng' && !b.disabled);
         const container = document.querySelector('[class*="pantheonStage"]')?.parentElement || document.querySelector('[class*="container"]');
         const stage = document.querySelector('[class*="pantheonStage"]');
         const computedStyle = container ? window.getComputedStyle(container) : null;

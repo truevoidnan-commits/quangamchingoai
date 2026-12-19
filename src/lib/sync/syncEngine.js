@@ -1,3 +1,4 @@
+import { safeJourneyState, ownsProgress } from '../quyHu.js';
 import {
   logSyncEvent,
   recordSyncSuccess,
@@ -554,6 +555,8 @@ export async function commitCultivationOCC(supabase, userId, {
   if (!supabase) return { status: 'ERROR', code: 'NO_CLIENT', message: 'Thiếu Supabase client' };
 
   const key = idempotencyKey || ('req_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 9));
+  if (!ownsProgress(state,userId)) return { status:'ERROR', code:'QUY_HU_OWNER_MISMATCH' };
+  if (!safeJourneyState(state)) return { status:'ERROR', code:'INVALID_QUY_HU_STATE' };
   const payloadState = { ...state, __meta: { pendingSeconds: pendingSeconds || 0 } };
   const now = Date.now();
 
@@ -719,6 +722,10 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
   if (getActiveProfile() !== 'real') return { skipped: true, reason: 'Sandbox profile never synced' };
   const ledger = passedLedger || await getLatestSyncLedger(userId);
   const localState = getCultivationState('real');
+  if (!safeJourneyState(localState) || !safeJourneyState(cloudCultivation?.state)) return { skipped:true, reason:'invalid_quy_hu' };
+  if (!ownsProgress(localState,userId) || !ownsProgress(cloudCultivation?.state,userId)) {
+    return { skipped:true, reason:'quy_hu_owner' };
+  }
   let localSeq = typeof localState?._seq === 'number' && !isNaN(localState._seq)
     ? localState._seq
     : (typeof localState?._rev === 'number' && !isNaN(localState._rev) ? localState._rev : 0);
@@ -750,11 +757,6 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     }
   };
 
-  const setLocalPendingSeconds = (sec) => {
-    try {
-      localStorage.setItem(getCultivationKey('pending_seconds', 'real'), String(sec || 0));
-    } catch {}
-  };
 
   const localPending = getLocalPendingSeconds();
 
@@ -776,12 +778,12 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
     let syncedPending = lastSyncedPending;
     if (localPending === lastSyncedPending) {
       syncedPending = cloudPending;
-      setLocalPendingSeconds(cloudPending);
+
     } else {
       syncedPending = lastSyncedPending;
     }
 
-    localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cloudState));
+    storeCultivationPull(cloudState, localPending === lastSyncedPending ? cloudPending : undefined);
     clearCultivationConflictState();
 
     ledger.cultivation = {
@@ -919,7 +921,7 @@ export async function syncCultivation(supabase, userId, { onConflictCultivation,
 
   if (mode === 'cloud_master') {
     if (cloudCultivation && cloudCultivation.state) {
-      if ((localState.thienDaoPhoiLegacyConversion || localState.linhTangRebirthId) && cloudRev < lastSyncedRev) {
+      if ((localState.thienDaoPhoiLegacyConversion || localState.linhTangRebirthId || localState.realm === 'quy_hu' || localState.quyHuEntry > 0) && cloudRev < lastSyncedRev) {
         return { skipped: true, reason: 'cloud_not_newer' };
       }
       await applyCloudCultivation(cloudCultivation);
@@ -2437,4 +2439,21 @@ export async function scanNovelContentMismatches(client, userId, library) {
     if (item.warning) totals.warning++;
   }
   return { items, totals, listError };
+}
+
+// A failed write must not advance the OCC ledger or consume the local timer.
+export function storeCultivationPull(state, pending) {
+  const timer = getCultivationKey('pending_seconds','real');
+  const previous = localStorage.getItem(timer);
+  const json = JSON.stringify(state);
+  if (pending !== undefined) localStorage.setItem(timer,String(pending));
+  try {
+    localStorage.setItem(getCultivationKey('state','real'),json);
+  } catch (error) {
+    if (pending !== undefined) {
+      if (previous === null) localStorage.removeItem(timer);
+      else localStorage.setItem(timer,previous);
+    }
+    throw error;
+  }
 }

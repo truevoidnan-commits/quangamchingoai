@@ -4,7 +4,8 @@ import { useParams, useNavigate, useSearchParams, useLocation } from 'react-rout
 import { getNovel, getChapters, getChapter } from '../lib/db';
 import { getReadingProgress, saveReadingProgress } from '../lib/storage';
 import { pullNovelProgressNow } from '../lib/sync/syncEngine.js';
-import { notifyReadingProgressChanged, flushReadingProgress } from '../lib/sync/autoSync.js';
+import { ownsProgress } from '../lib/quyHu';
+import { notifyReadingProgressChanged, flushReadingProgress, getCachedUserId } from '../lib/sync/autoSync.js';
 import {
   decideInitialOpenAction,
   canWriteProgress,
@@ -12,7 +13,7 @@ import {
 } from '../lib/readerProgressGuard.js';
 import { useReadingSettings, READING_THEMES, FONT_OPTIONS, READER_SERIF_STACK } from '../hooks/useReadingSettings';
 import { useCultivation } from '../hooks/useCultivation';
-import { getCultivationKey } from '../lib/cultivation';
+import { getActiveProfile, getCultivationKey } from '../lib/cultivation';
 import { lazyWithRetry, prefetchLazyRoutes } from '../lib/lazyWithRetry';
 
 // Lazy load heavy CultivationModal to keep index bundle ultra-light
@@ -481,12 +482,10 @@ export default function ReaderPage() {
   }, [settings.fontFamily, settings.fontSize, settings.lineHeight, settings.readingWidth, isContentLoading]);
 
   // Chu kỳ ngộ đạo 60s lặp lại liên tục (cứ 60s tăng tu vi âm thầm & bắt đầu vòng mới)
+  const [cycleOwner] = useState(getActiveProfile);
   const [cycleSeconds, setCycleSeconds] = useState(() => { const saved = localStorage.getItem(getCultivationKey('pending_seconds')); return saved && !isNaN(parseInt(saved, 10)) ? parseInt(saved, 10) : 0; });
 
-  // Lưu lại thời gian ngộ đạo vào localStorage để không bị mất khi thoát trang
-  useEffect(() => {
-    localStorage.setItem(getCultivationKey('pending_seconds'), cycleSeconds.toString());
-  }, [cycleSeconds]);
+  const sharedCycle = cultivation?.realm === 'quy_hu' || cultivation?.realm === 'linh_tang';
 
   // Record an explicit chapter navigation. Cloud jumps and passive opens preserve the pulled timestamp.
   useEffect(() => {
@@ -503,36 +502,72 @@ export default function ReaderPage() {
   useEffect(() => {
     if (!chapter || loading || shouldWaitForPull) return;
 
-    const interval = setInterval(() => {
-      setCycleSeconds(prev => {
-        if (prev + 1 >= 60) {
-          try {
-            const res = gainReadingExp(activeNovelId, chapter.id, 2000);
-            if (res) {
-              if (res.breakthrough) {
-                setBreakthroughToast(res.breakthrough);
-                setTimeout(() => setBreakthroughToast(null), 5000);
-              }
-              const dropItem = res.droppedLamp || res.droppedArtifact;
-              if (dropItem) {
-                const isLegendary = dropItem.tier === 'tien_pham' || dropItem.tier === 'than_pham';
-                if (isLegendary) {
-                  setDroppedLamp(dropItem);
-                  setTimeout(() => setDroppedLamp(null), 3000); // 3 giây thông báo màn hình đối với tiên phẩm/thần phẩm
-                }
+    const key = getCultivationKey('pending_seconds', cycleOwner);
+    const canRead = () => cycleOwner === getActiveProfile() &&
+      (cycleOwner !== 'real' || ownsProgress(cultivation, getCachedUserId()));
+    const seconds = () => {
+      const value = Number(localStorage.getItem(key));
+      return Number.isInteger(value) && value >= 0 && value < 60 ? value : 0;
+    };
+    // Only the active timer may persist pending seconds. React may replay render updaters.
+    const advance = () => {
+      if (!canRead()) return;
+      const next = seconds() + 1;
+      if (next === 60) {
+        const tick = Date.now();
+        try {
+          const res = gainReadingExp(activeNovelId, chapter.id, 2000, tick, cycleOwner);
+          if (res?.saveFailed) return;
+          if (res) {
+            if (res.breakthrough) {
+              setBreakthroughToast(res.breakthrough);
+              setTimeout(() => setBreakthroughToast(null), 5000);
+            }
+            const dropItem = res.droppedLamp || res.droppedArtifact;
+            if (dropItem) {
+              const isLegendary = dropItem.tier === 'tien_pham' || dropItem.tier === 'than_pham';
+              if (isLegendary) {
+                setDroppedLamp(dropItem);
+                setTimeout(() => setDroppedLamp(null), 3000); // 3 giây thông báo màn hình đối với tiên phẩm/thần phẩm
               }
             }
-          } catch (err) {
-            console.error('Lỗi cộng tu vi ngộ đạo:', err);
           }
-          return 0;
+        } catch (err) {
+          console.error('Lỗi cộng tu vi ngộ đạo:', err);
+          return;
         }
-        return prev + 1;
-      });
-    }, 1000);
+      }
+      const value = next % 60;
+      localStorage.setItem(key, String(value));
+      setCycleSeconds(value);
+    };
+    if (!sharedCycle || !navigator.locks) {
+      const timer = setInterval(advance, 1000);
+      return () => clearInterval(timer);
+    }
 
-    return () => clearInterval(interval);
-  }, [chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp]);
+    // Two tabs may both have rendered 59 seconds. Serialize the timer, not just the reward.
+    const controller = new AbortController();
+    const { signal } = controller;
+    const mirror = event => {
+      if (event.key === key && canRead()) setCycleSeconds(seconds());
+    };
+    window.addEventListener('storage', mirror);
+    navigator.locks.request('tcl-reader-' + key, {signal}, () => {
+      if (signal.aborted) return;
+      if (canRead()) setCycleSeconds(seconds());
+      return new Promise(resolve => {
+        const timer = setInterval(advance, 1000);
+        signal.addEventListener('abort', () => { clearInterval(timer); resolve(); }, {once:true});
+      });
+    }).catch(error => {
+      if (!signal.aborted) console.error('Không thể mở bộ đếm tu luyện', error);
+    });
+    return () => {
+      window.removeEventListener('storage', mirror);
+      controller.abort();
+    };
+  }, [chapter?.id, loading, shouldWaitForPull, activeNovelId, gainReadingExp, cycleOwner, cultivation?.quyHuOwner, sharedCycle]);
 
   useLayoutEffect(() => {
     if (!chapter || String(chapter.id) !== chapterId || isContentLoading) return;

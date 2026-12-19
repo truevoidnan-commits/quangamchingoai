@@ -1,0 +1,44 @@
+.trial{font:15px/1.55 Literata,Georgia,serif;color:#e6e0d0;background:#10191f;--line:#af94624a;--gold:#edcf91}
+.trial :is(h1,h3,p){font-family:inherit;color:inherit;margin:.45em 0}
+.trial :is(h1,h3,b,summary){color:var(--gold)}
+.trial small{display:block;color:#afc6c4;font-size:.86em}
+.trial :is(button,select,input){background:#17262c;border:1px solid var(--line);color:inherit;font:inherit;max-width:100%;padding:.55em .7em;border-radius:5px;margin:2px}
+.trial button:not(:disabled),.trial summary{cursor:pointer}
+.trial button:is(:hover,[aria-pressed=true]):not(:disabled){color:var(--gold);border-color:var(--gold);background:#233b3e}
+.trial button:disabled{color:#94a0a0;cursor:default}
+.trial button.gold:not(:disabled){background:#e7c78b;color:#16212b}
+.trial .row{display:flex;flex-wrap:wrap;align-items:center}
+.trial summary{border-top:1px solid var(--line);padding:.7em 0}
+.trial fieldset{border:none;padding:0;margin:0;min-width:0}
+.trial progress{accent-color:#92c8b8;width:100%}
+.setup{height:100dvh;overflow:auto;padding:4vh max(4vw,(100vw - 1360px)/2);background:linear-gradient(180deg,#0c141ad4,#0c141a 660px),url('../src/assets/images/khu-tho.webp') center top/cover}
+.setup h1{font-size:clamp(26px,4vw,50px)}
+.setup .tray{position:sticky;top:-4vh;background:#0e181ef7;padding:10px 0;margin:16px 0;border-block:1px solid var(--line)}
+.tray input{width:320px;flex:1}
+.origins{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,368px),1fr));gap:10px}
+.origins button{display:grid;grid-template-columns:17% 1fr 21%;align-items:center;gap:8px;text-align:left;padding:14px 8px}
+.origins img{width:100%;aspect-ratio:1;object-fit:contain}
+.origins span{overflow-wrap:anywhere}
+.origins b{display:block;margin-top:6px}
+.lt-play{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:100dvh;overflow:auto;background:#101921}
+.lt-play>section{overflow:auto}
+.lt-play article footer,.lt-play article section[aria-label="Hành động"] button:nth-child(2){display:none}
+.dock{position:fixed;left:6px;bottom:6px;width:238px;max-height:calc(100dvh - 12px);overflow:auto;padding:10px;border:1px solid var(--line);box-shadow:0 8px 30px #0006;font-size:13px;z-index:80}
+.dock.mini{padding:0;width:auto}
+.dock :is(button,input,select){padding:.48em}
+.dock select,.dock input{width:calc(100% - 4px)}
+body:has(.tk-genesis,.vh-birth:not([data-motion=settled])) .dock{display:none}
+@media(max-width:960px){
+.lt-play{display:block}.lt-play>section{overflow:visible}
+.dock.open{width:min(100vw - 12px,420px);max-height:48dvh;font-size:14px}
+.trial button{min-height:40px}.tray button{font-size:12px}
+.setup .tray{position:static}.setup{font-size:14px}
+}
+@media(min-width:961px){.lt-play~.dock{left:auto;right:12px;width:316px;max-height:calc(100dvh - 165px)}.lt-play~.dock.mini{width:auto}}
+.tray select{width:auto}
+
+@media(min-width:901px) and (max-width:1199px){.qh.scroll~.dock{left:auto;right:8px;max-height:52dvh}}
+@media(max-width:900px){.dock.open{max-height:min(43dvh,370px)}.dock.open>.row{position:sticky;top:-10px;background:#10191f;z-index:1}}
+
+/* The app normally supplies this measurement from its mobile workspace. */
+@media(max-width:767px){.lt-play{--vault-view-height:calc(100dvh - 52px)}.lt-play>div:first-child{height:var(--vault-view-height)}}
