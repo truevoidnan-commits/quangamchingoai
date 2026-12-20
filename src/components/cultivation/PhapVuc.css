@@ -1,0 +1,149 @@
+.qh .pv {
+  display:flex;
+  flex-direction:column;
+  flex:1 0 auto;
+  min-width:0;
+  background:linear-gradient(180deg,#111d24,transparent 30%,#10192288);
+}
+.qh .pv:focus {outline:none}
+.qh .pv-nav {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:8px 4%;
+}
+.qh .pv-nav button {min-height:44px;color:var(--gold);font-size:15px}
+.qh .pv-nav button:hover {color:var(--paper)}
+.qh .pv-nav button:focus-visible {outline-offset:2px}
+.qh .pv-scene {
+  flex:1 0 clamp(355px,47dvh,670px);
+  display:grid;
+  align-items:end;
+  position:relative;
+  isolation:isolate;
+}
+.qh .pv-scene img,.qh .pv-scene::after {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  z-index:-1;
+}
+.qh .pv-scene img {
+  mask-image:linear-gradient(transparent,black 12%,black 71%,transparent 99%);
+  filter:saturate(.12) brightness(.72) contrast(.86);
+}
+.qh .pv-reveal {
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  mask-image:radial-gradient(ellipse at 50% 40%,black calc(var(--growth)*89%),transparent calc(20% + var(--growth)*98%));
+}
+.qh .pv-reveal img {filter:none}
+.qh .pv-scene::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:linear-gradient(160deg,transparent 24%,#b4c9d268 45%,transparent 55%),
+    radial-gradient(ellipse at 90% 46%,#bed4d977,transparent 48%);
+  opacity:calc(.85 - var(--rank)*.21);
+  mask-image:linear-gradient(transparent,black 30%,transparent 75%);
+}
+.qh .pv-scene::after {
+  content:"";
+  background:radial-gradient(ellipse at 50% 100%,#131a23 0%,transparent 48%),
+    linear-gradient(0deg,#151d26 0%,transparent 46%),
+    linear-gradient(90deg,#111d2470,transparent 20%,transparent 80%,#111d2470);
+}
+.qh .pv-title {position:relative;padding:50px 18px 14px;text-shadow:0 2px 5px #070c11;background:linear-gradient(transparent,#111a24ad 42%,#151d26)}
+.qh .pv-title small {color:var(--accent);letter-spacing:.19em;font-size:13px}
+.qh .pv-title h1 {font-size:clamp(32px,3.1vw,55px);line-height:1.4;color:var(--paper)}
+.qh .pv-title p {font-size:15px;text-wrap:balance;margin-top:3px}
+.qh .pv-record {padding:14px 5% 32px;background:linear-gradient(#151d26,transparent)}
+.qh .pv-state {
+  border-top:1px solid var(--line);
+  padding-top:16px;
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:6px;
+}
+.qh .pv-state h2,.qh .pv-state strong {color:var(--accent);font-size:clamp(17px,1.4vw,24px)}
+.qh .pv-path {
+  list-style:none;
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  padding:0;
+  margin:24px 0;
+}
+.qh .pv-path li {position:relative;padding:29px 6px 0;color:var(--muted);text-wrap:balance}
+.qh .pv-path li::before {
+  content:"";
+  position:absolute;
+  top:9px;
+  left:0;
+  width:100%;
+  height:1px;
+  background:var(--line);
+}
+.qh .pv-path li::after {
+  content:"";
+  position:absolute;
+  left:50%;
+  top:9px;
+  transform:translate(-50%,-50%) rotate(45deg);
+  width:9px;
+  height:9px;
+  border:1px solid var(--muted);
+  background:var(--ink);
+}
+.qh .pv-path [data-open=true] {color:var(--paper)}
+.qh .pv-path [data-open=true]::before {background:var(--accent)}
+.qh .pv-path [data-open=true]::after {
+  border-color:var(--accent);
+  background:var(--accent);
+  outline:1px solid var(--accent);
+  outline-offset:3px;
+  box-shadow:0 0 18px var(--accent);
+}
+.qh .pv-path [aria-current] {color:var(--accent)}
+.qh .pv-path [aria-current]::after {border-color:var(--accent);outline:1px solid var(--accent);outline-offset:3px}
+.qh .pv-path small {margin-top:4px}
+.qh .pv-path [data-open=true] small,.qh .pv-more b {color:var(--accent)}
+.qh .pv-more {padding-top:13px;border-top:1px solid var(--line);text-wrap:balance}
+.qh .pv-more small {color:var(--jade);margin-top:5px;font-size:13px}
+@media(min-width:681px) {
+  .qh .pv-path li {display:grid;grid-template-rows:1fr auto;align-items:start}
+}
+@media(max-width:1199px) {
+  .qh .pv-scene {flex-basis:clamp(320px,48vw,510px)}
+}
+@media(max-width:680px) {
+  .qh .pv-nav {padding:3px 15px}
+  .qh .pv-nav button {font-size:13px}
+  .qh .pv-nav small {font-size:11px}
+  .qh .pv-scene {flex-basis:clamp(290px,78vw,360px)}
+  .qh .pv-title {padding-bottom:5px}
+  .qh .pv-title p {font-size:13px}
+  .qh .pv-title small {font-size:11px}
+  .qh .pv-record {padding:12px 5% 20px}
+  .qh .pv-state {padding-top:9px;font-size:12px;flex-wrap:wrap}
+  .qh .pv-state h2,.qh .pv-state strong {font-size:15px}
+  .qh .pv-path {grid-template-columns:1fr;margin:10px 0 12px}
+  .qh .pv-path li {
+    display:flex;align-items:center;justify-content:space-between;
+    text-align:left;gap:8px;padding:6px 0 6px 26px;min-height:38px;font-size:13px;
+  }
+  .qh .pv-path li::before {left:8px;top:0;width:1px;height:100%}
+  .qh .pv-path li::after {left:8px;top:50%;width:7px;height:7px}
+  .qh .pv-path small {white-space:nowrap;margin:0;font-size:11px}
+  .qh .pv-more {font-size:13px;padding-top:10px}
+  .qh .pv-more small {font-size:12px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .qh .pv-scene img {animation:pv-unveil .48s ease-out}
+  @keyframes pv-unveil {from {opacity:.35} to {opacity:1}}
+}

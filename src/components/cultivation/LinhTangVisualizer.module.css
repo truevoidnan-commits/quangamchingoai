@@ -1527,9 +1527,10 @@
     pointer-events: none;
   }
   .gateArchFrame::before {
-    inset: auto -8% -11px;
+    inset: auto 0 -11px;
     height: 9%;
-    background: radial-gradient(ellipse, #010611a8 10%, transparent 70%);
+    /* Keep the original shadow radius without extending the scrollable box. */
+    background: radial-gradient(ellipse, #010611a8 10%, transparent 70%) center / 116% 100% no-repeat;
   }
   .gateArchFrame::after {
     inset: 0;

@@ -584,11 +584,16 @@ try {
     await choose(a.page, 'Literata');
     await ready(a.page);
     await verifyNoProgress(a.page, 'Device A font change must not create progress');
-    const flushed = await a.page.evaluate(async () => {
+    const flushed = await a.page.evaluate(async lastSyncedAt => {
       const { auto } = window.__TCL_TEST_HARNESS__;
+      const { getLatestSyncLedger, saveSyncLedger } = window.__TCL_TEST_HARNESS__.ledger;
+      const ledger = await getLatestSyncLedger('reader-test-user');
+      ledger.lastSyncedAt = lastSyncedAt;
+      ledger.novels.review = { lastSyncedProgressAt: lastSyncedAt };
+      await saveSyncLedger(ledger, 'reader-test-user');
       localStorage.setItem('tcl_auto_sync', 'true');
       return auto.flushReadingProgress();
-    });
+    }, savedProgress.updatedAt);
     assert.deepEqual(flushed, { flushed: 0 }, 'Flush must run with a valid mock session');
     assert.equal(cloud.writes.length, 1, 'Device A must not attempt a write on flush');
     assert.deepEqual(cloud.row, newer, 'Device B progress must survive Device A font change');

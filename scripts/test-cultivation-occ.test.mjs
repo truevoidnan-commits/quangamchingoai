@@ -440,6 +440,99 @@ describe('Nhiệm vụ 3B.2: Kiểm thử toàn diện cơ chế OCC trên môi 
   // --------------------------------------------------------------------------
   // TEST 1: Hai thiết bị cùng ghi với expected rev 10
   // --------------------------------------------------------------------------
+  test('Quy Hư · an older cloud row cannot undo the last acknowledged breakthrough', async()=>{
+    const {fixture}=await import('./quy-hu-fixtures.mjs');
+    const user='user_test_occ', key=getCultivationKey('state','real');
+    const local={...fixture(8),_seq:20,_rev:20,quyHuOwner:user,pityReadingCycles:0};
+    localStorage.setItem(key,JSON.stringify(local));
+    const ledger=getSyncLedger();
+    ledger.cultivation={lastSyncedRev:20,lastSyncedLocalSeq:20};
+    mockEngine.cultivationTable.set(user,{user_id:user,rev:15,state:fixture(3),updated_at:3000,device_id:'other'});
+    const res=await syncCultivation(mockEngine,user,{ledger,mode:'cloud_master'});
+    assert.equal(res.reason,'cloud_not_newer');
+    assert.deepEqual(JSON.parse(localStorage.getItem(key)),local);
+  });
+
+  test('Quy Hư · quota failure must not acknowledge a cloud snapshot or consume its pending seconds', async () => {
+    const {fixture} = await import('./quy-hu-fixtures.mjs');
+    const user = 'user_test_occ';
+    const key = getCultivationKey('state','real');
+    const pending = getCultivationKey('pending_seconds','real');
+    const local = {...fixture(6), _seq:5, _rev:5, pityReadingCycles:0, quyHuOwner:user};
+    const remote = {...fixture(8), quyHuOwner:user, __meta:{pendingSeconds:38}};
+    mockEngine.cultivationTable.set(user,{user_id:user,rev:20,state:remote,updated_at:5000,device_id:'remote'});
+    localStorage.setItem(key,JSON.stringify(local));
+    localStorage.setItem(pending,'3');
+    const ledger = getSyncLedger();
+    ledger.cultivation = {lastSyncedRev:10,lastSyncedLocalSeq:5,lastSyncedPending:3};
+    await saveSyncLedger(ledger);
+    const write = localStorage.setItem;
+    try {
+      localStorage.setItem = function(k,v) {
+        if(k===key) throw Error('quota');
+        write.call(this,k,v);
+      };
+      const pull = await pullCultivationBeforeMeditation(mockEngine,{timeoutMs:1000});
+      assert(!pull.fastForwarded);
+      assert.equal(getSyncLedger().cultivation.lastSyncedRev,10);
+      assert.equal(localStorage.getItem(pending),'3');
+      assert.deepEqual(JSON.parse(localStorage.getItem(key)),local);
+    } finally {
+      localStorage.setItem = write;
+    }
+    const retry = await pullCultivationBeforeMeditation(mockEngine,{timeoutMs:1000});
+    assert(retry.fastForwarded);
+    assert.deepEqual(getCultivationState().quyHu,remote.quyHu);
+  });
+
+  test('Khai Thiên · competing world configurations, single credit and replay',async()=>{
+    const {stageThree}=await import('./quy-hu-fixtures.mjs')
+    const {foundWorld,credit}=await import('../src/lib/quyHu.js')
+    const initial=stageThree(new URLSearchParams('tk=start')).state
+    const user='user_test_occ'
+    mockEngine.cultivationTable.set(user,{user_id:user,rev:10,state:initial,updated_at:1000,device_id:'start'})
+    function request(deviceId,support){
+      const state=structuredClone(initial)
+      state.quyHuOwner=user
+      assert(foundWorld(state.quyHu,{id:4,support}))
+      assert.equal(credit(state.quyHu,655),655)
+      return {expectedRev:10,state,deviceId,idempotencyKey:'world-'+deviceId,pendingSeconds:21}
+    }
+    const a=request('A',[2,5]),b=request('B',[6,3])
+    const commit=args=>commitCultivationOCC(mockEngine,user,args)
+    assert.equal((await commit(a)).status,'SUCCESS')
+    assert.equal((await commit(b)).status,'CONFLICT')
+    assert.equal((await commit(a)).status,'SUCCESS')
+    const row=mockEngine.cultivationTable.get(user)
+    assert.equal(row.rev,11)
+    const q=row.state.quyHu
+    assert.deepEqual(q.bodies.origin.orthodox.worlds[4].support,[2,5])
+    assert.equal(q.bodies.origin.orthodox.worlds[4].exp,655)
+    assert(!foundWorld(q,{id:4,support:[6,3]}))
+  })
+
+  test('Vạn Hóa · retry and concurrent breakthrough preserve one reading tick',async()=>{
+    const {fixture}=await import('./quy-hu-fixtures.mjs')
+    const {ascend,credit}=await import('../src/lib/quyHu.js')
+    const initial=fixture(16)
+    const user='user_test_occ'
+    mockEngine.cultivationTable.set(user,{user_id:user,rev:10,state:initial,updated_at:1000,device_id:'start'})
+    const state=structuredClone(initial)
+    assert(ascend(state.quyHu))
+    state.quyHuOwner=user
+    assert.equal(credit(state.quyHu,550),550)
+    const args={expectedRev:10,state,deviceId:'dev_A',idempotencyKey:'req_QH_A',pendingSeconds:47}
+    const commit=(changes={})=>commitCultivationOCC(mockEngine,user,{...args,...changes})
+    assert.equal((await commit()).status,'SUCCESS')
+    assert.equal((await commit()).status,'SUCCESS')
+    assert.equal((await commit({deviceId:'dev_B',idempotencyKey:'req_QH_B'})).status,'CONFLICT')
+    assert.equal((await commitCultivationOCC(mockEngine,'another',args)).code,'QUY_HU_OWNER_MISMATCH')
+    const row=mockEngine.cultivationTable.get(user)
+    assert.equal(row.rev,11)
+    assert.equal(row.state.__meta.pendingSeconds,47)
+    assert.deepEqual(row.state.quyHu,state.quyHu)
+  })
+
   test('Ca 1: Hai thiết bị cùng đọc rev 10 -> Thiết bị 1 thành công (rev 11), Thiết bị 2 nhận CONFLICT', async () => {
     mockEngine.cultivationTable.set('user_test_occ', {
       user_id: 'user_test_occ',

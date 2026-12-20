@@ -1,3 +1,4 @@
+import { getCachedUserId } from '../lib/sync/autoSync';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   getCultivationState,
@@ -85,7 +86,7 @@ export function useCultivation() {
 
   useEffect(() => {
     const handleUpdate = (e) => {
-      if (e.detail && e.detail.realm !== 'linh_tang' && !e.detail.linhTangSuspended && !e.detail.linhTangRebirthId) {
+      if (e.detail && e.detail.realm !== 'linh_tang' && e.detail.realm !== 'quy_hu' && !e.detail.linhTangSuspended && !e.detail.linhTangRebirthId) {
         setCultivation({ ...e.detail });
       } else {
         setCultivation(getCultivationState());
@@ -95,7 +96,7 @@ export function useCultivation() {
     const handleStorage = event => {
       if (event.key !== getCultivationKey('state')) return;
       const next = getCultivationState();
-      setCultivation(previous => previous.realm === 'linh_tang' || next.realm === 'linh_tang' ? next : previous);
+      setCultivation(previous => previous.realm === 'linh_tang' || next.realm === 'linh_tang' || previous.realm === 'quy_hu' || next.realm === 'quy_hu' ? next : previous);
     };
     window.addEventListener('cultivation_updated', handleUpdate);
     window.addEventListener('storage', handleStorage);
@@ -106,10 +107,11 @@ export function useCultivation() {
   }, []);
 
   const activeReadingCycles = useRef(new Set());
-  const gainReadingExp = useCallback((novelId, chapterId, wordCount) => {
+  const gainReadingExp = useCallback((novelId, chapterId, wordCount, tick, owner) => {
     const profile = getActiveProfile();
     const state = getCultivationState(profile);
-    if (state.realm === 'linh_tang' || isLinhTangBreakthroughTraining(state)) {
+    if (owner && owner !== profile) return null;
+    if (state.realm === 'quy_hu' || state.realm === 'linh_tang' || isLinhTangBreakthroughTraining(state)) {
       // The Reader's interval updater can run twice in the same turn under StrictMode.
       const key = JSON.stringify([profile, novelId, chapterId]);
       const cycles = activeReadingCycles.current;
@@ -117,7 +119,7 @@ export function useCultivation() {
       cycles.add(key);
       queueMicrotask(() => cycles.delete(key));
     }
-    const res = addReadingProgress(novelId, chapterId, wordCount);
+    const res = addReadingProgress(novelId, chapterId, wordCount, tick, getCachedUserId());
     setCultivation({ ...res.state });
     return res;
   }, []);
