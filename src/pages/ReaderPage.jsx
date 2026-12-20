@@ -4,6 +4,7 @@ import { useParams, useNavigate, useSearchParams, useLocation } from 'react-rout
 import { getNovel, getChapters, getChapter } from '../lib/db';
 import { getReadingProgress, saveReadingProgress } from '../lib/storage';
 import { pullNovelProgressNow } from '../lib/sync/syncEngine.js';
+import { finishReadingCycle, startFallbackTimer } from '../lib/readingCycle';
 import { ownsProgress } from '../lib/quyHu';
 import { notifyReadingProgressChanged, flushReadingProgress, getCachedUserId } from '../lib/sync/autoSync.js';
 import {
@@ -510,14 +511,14 @@ export default function ReaderPage() {
       return Number.isInteger(value) && value >= 0 && value < 60 ? value : 0;
     };
     // Only the active timer may persist pending seconds. React may replay render updaters.
-    const advance = () => {
+    const step = () => {
       if (!canRead()) return;
       const next = seconds() + 1;
       if (next === 60) {
-        const tick = Date.now();
         try {
-          const res = gainReadingExp(activeNovelId, chapter.id, 2000, tick, cycleOwner);
-          if (res?.saveFailed) return;
+          const grant = cycle => gainReadingExp(activeNovelId, chapter.id, 2000, cycle, cycleOwner);
+          const res = sharedCycle ? finishReadingCycle(cycleOwner, getCachedUserId(), grant) : grant();
+          if (!res || res.saveFailed) return;
           if (res) {
             if (res.breakthrough) {
               setBreakthroughToast(res.breakthrough);
@@ -538,10 +539,14 @@ export default function ReaderPage() {
         }
       }
       const value = next % 60;
-      localStorage.setItem(key, String(value));
+      if (!sharedCycle || next !== 60) localStorage.setItem(key, String(value));
       setCycleSeconds(value);
     };
-    if (!sharedCycle || !navigator.locks) {
+    const report = err => console.error('Không thể lưu chu kỳ đọc', err);
+    const advance = () => {
+      try { step(); } catch (err) { report(err); }
+    };
+    if (!sharedCycle) {
       const timer = setInterval(advance, 1000);
       return () => clearInterval(timer);
     }
@@ -553,6 +558,10 @@ export default function ReaderPage() {
       if (event.key === key && canRead()) setCycleSeconds(seconds());
     };
     window.addEventListener('storage', mirror);
+    if (!navigator.locks?.request) {
+      const stop = startFallbackTimer(seconds, advance, report);
+      return () => { stop(); window.removeEventListener('storage', mirror); };
+    }
     navigator.locks.request('tcl-reader-' + key, {signal}, () => {
       if (signal.aborted) return;
       if (canRead()) setCycleSeconds(seconds());

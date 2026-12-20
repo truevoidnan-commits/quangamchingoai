@@ -45,13 +45,26 @@ async function workspace(){
 }
 async function tick(stage,dual=false){
  const s=await read()
+ if(stage===2)await ctx.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined}))
  await p.evaluate(()=>localStorage.cultivation_pending_seconds='59')
  const other=dual?await ctx.newPage():null
  const url=base+'/index.html#/novel/review/read/ch1'
  await Promise.all([p.goto(url),other?.goto(url)])
- await p.waitForFunction(([k,t])=>JSON.parse(localStorage[k]).quyHuLastTick>t,[key,s.quyHuLastTick||0])
- await p.waitForTimeout(1600)
+ await p.waitForFunction(([k,t])=>JSON.parse(localStorage[k]).quyHuReadingCycle?.number>t,[key,s.quyHuReadingCycle?.number||0])
+ if(stage===2){
+  assert.equal(await p.evaluate(()=>navigator.locks),undefined)
+  assert.equal(await other.evaluate(()=>navigator.locks),undefined)
+  // The fallback must serialize seconds, not just the reward at 59.
+  const sample=await p.evaluate(async()=>{
+   const read=()=>Number(localStorage.cultivation_pending_seconds)
+   const initial=read(),start=performance.now()
+   await new Promise(resolve=>setTimeout(resolve,3400))
+   return {seconds:read()-initial,elapsed:performance.now()-start}
+  })
+  assert(sample.seconds>=1 && sample.seconds<=Math.ceil(sample.elapsed/1000),JSON.stringify(sample))
+ }else await p.waitForTimeout(1600)
  const next=await read()
+ assert.equal(next.quyHuReadingCycle.number,(s.quyHuReadingCycle?.number??0)+1)
  if(other)await other.close()
  assert.equal(next._seq,(s._seq||0)+1,'one reading reward')
  if(stage===0){assert.equal(next.quyHuEntry,300000);await measure('reader')}
@@ -94,7 +107,7 @@ async function layout(){
 try{
  await p.goto(base+'/seed')
  const s=fixture(3,['tien_thien','tha_hoa','luan_hoi','kiem_dao','van_menh'])
- s.quyHuEntry=299999;s.pityReadingCycles=0;s._seq=1
+ s.quyHuLastTick=Date.now()+86400000; s.quyHuEntry=299999;s.pityReadingCycles=0;s._seq=1
  await save(s)
  await p.evaluate(async()=>{
   localStorage.setItem('sync_auto_enabled','false')
@@ -137,7 +150,7 @@ try{
    }
   }
   if(stage===4){await click('.qn-region');await click('.land .vh-action')}
-  await tick(stage,stage===1)
+  await tick(stage,stage===1||stage===2)
   const snapshot=await read(),q=snapshot.quyHu
   assert.equal(q.stage,stage)
   // Compress reading time only. Every gain uses the actual cap and unlock logic.

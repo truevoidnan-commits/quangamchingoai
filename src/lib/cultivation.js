@@ -22,6 +22,7 @@ import { safeJourneyState, unite, unity, queueUnityFilm, openHeavens, foundWorld
  * - LƯU Ý: Một khi chọn hấp thụ thì KHÔNG HOÀN TRẢ!
  */
 
+import { getDeviceId } from './sync/syncLedger.js';
 import { nanoid } from './nanoid.js';
 
 export const ACTIVE_PROFILE_KEY = 'tcl_active_profile';
@@ -1535,29 +1536,47 @@ export function mutateQuyHu(snapshot, profile, target, userId) {
  * - Cơ chế Bảo Hiểm (Pity): Sau 45 chu kỳ liên tiếp chưa rơi đồ, kích hoạt 100% nhận 1 Thần Vật chưa có.
  * - Cơ chế Uẩn Tích Bình Cảnh (storedExp): Khi đạt ngưỡng tối đa của cảnh giới mà chưa đột phá, Tu Vi không bị mất mà uẩn tích lại, xả ra ngay khi phá cảnh thành công!
  */
-export function addReadingProgress(novelId, chapterId, wordCount = 2000, tick = Date.now(), userId) {
+export function addReadingProgress(novelId, chapterId, wordCount = 2000, tick, userId) {
   const state = getCultivationState();
   const isLinhTang = state.realm === 'linh_tang';
-  if (state.realm === 'quy_hu' || (isLinhTang && inherit(state))) {
-    const empty = { state, gainedExp:0, gainedThienMenh:0 }
-    if (!safeJourneyState(state)) return empty
-    if (!novelId || typeof novelId !== 'string' || novelId === 'debug_novel' || chapterId == null || chapterId === '' ||
-        !Number.isSafeInteger(tick) || tick <= (state.quyHuLastTick || 0)) return empty
-    if (getActiveProfile() === 'real') {
-      if (!ownsProgress(state,userId)) return empty
-      if (userId) state.quyHuOwner = userId
+  const guarded = state.realm === 'quy_hu' || (isLinhTang && inherit(state))
+  const cycle = tick && typeof tick === 'object' ? tick : null
+  const empty = { state, gainedExp:0, gainedThienMenh:0, cycleStatus:'rejected' }
+  if (cycle && !isLinhTang && state.realm !== 'quy_hu') return empty
+  if (guarded || cycle) {
+    if (!safeJourneyState(state) || !novelId || typeof novelId !== 'string' ||
+        novelId === 'debug_novel' || chapterId == null || chapterId === '') return empty
+    if (getActiveProfile() === 'real' && !ownsProgress(state,userId)) return empty
+    const previous = state.quyHuReadingCycle
+    const number = (previous?.number ?? 0) + 1
+    if (!Number.isSafeInteger(number) || number < 1) return empty
+    if (cycle) {
+      if (typeof cycle.id !== 'string' || !cycle.id || !Number.isSafeInteger(cycle.number)) return empty
+      if (cycle.id === previous?.id || cycle.number < number) return {...empty,cycleStatus:'duplicate'}
+      if (cycle.number !== number) return empty
+    } else if (tick !== undefined) {
+      // Older callers pass numeric request IDs. Compare identity, never device time.
+      if (!Number.isSafeInteger(tick) || tick <= 0) return empty
+      const device = getDeviceId()
+      const seen = state.quyHuLegacyTicks?.device === device ? state.quyHuLegacyTicks.ids : []
+      if (!Array.isArray(seen)) return empty
+      if (seen.includes(tick)) return {...empty,cycleStatus:'duplicate'}
+      state.quyHuLegacyTicks = { device, ids:[...seen,tick] }
     }
+    state.quyHuReadingCycle = {number, id:cycle?.id ?? nanoid(24)}
+  }
+  if (guarded) {
+    if (getActiveProfile() === 'real' && userId) state.quyHuOwner = userId
     const [min,max] = isLinhTang ? [MIN_LINH_TANG_READING_EXP,MAX_LINH_TANG_READING_EXP] : (stages[state.quyHu?.stage-1] || stages[0]).rate
     const amount = min + Math.floor(Math.random()*(max-min+1))
     const gainedExp = isLinhTang ? Math.min(amount,300000-state.quyHuEntry)
       : state.quyHu ? credit(state.quyHu,amount) : 0
     if (isLinhTang) state.quyHuEntry += gainedExp
-    state.quyHuLastTick = tick
-    state.readChapterIds = {...state.readChapterIds, [novelId+'_'+chapterId]:tick}
+    state.readChapterIds = {...state.readChapterIds, [novelId+'_'+chapterId]:Date.now()}
     state.chaptersReadCount = Object.keys(state.readChapterIds).length
     if (!saveCultivationState(state)) return {...empty,state:getCultivationState(),saveFailed:true}
     if (gainedExp && state.quyHu?.stage===4) queueUnityFilm(getActiveProfile(),state.quyHuOwner,state.quyHu)
-    return {state,gainedExp,gainedThienMenh:0}
+    return {state,gainedExp,gainedThienMenh:0,cycleStatus:gainedExp?'credited':'capped'}
   }
   if (isLinhTang && (typeof novelId === 'number' || novelId === 'debug_novel')) {
     return { state, gainedExp: 0, gainedThienMenh: 0 };
@@ -1677,8 +1696,8 @@ export function addReadingProgress(novelId, chapterId, wordCount = 2000, tick = 
         }
       }
       const saved = saveCultivationState(state);
-      if (!saved) return { state: getCultivationState(), gainedExp: 0, gainedThienMenh: 0 };
-      return { state, gainedExp, gainedThienMenh, convertedToTienTinh: 0, isFirstRead: false, droppedLamp, droppedArtifact, breakthrough };
+      if (!saved) return { ...empty, state: getCultivationState(), saveFailed:true };
+      return { state, gainedExp, gainedThienMenh, cycleStatus: 'credited', convertedToTienTinh: 0, isFirstRead: false, droppedLamp, droppedArtifact, breakthrough };
     }
   } else {
     const allOwnedLamps = [...(state.inventoryLamps || []), ...(state.absorbedLamps || [])];
@@ -4270,6 +4289,8 @@ export function descendFromLinhTang() {
   delete state.quyHuEntry;
   delete state.quyHuOwner;
   delete state.quyHuLastTick;
+  delete state.quyHuReadingCycle;
+  delete state.quyHuLegacyTicks;
   state.linhTangRebirthId = nanoid(24);
   state.logs.unshift({
     text: '[NGÃ CẢNH] Trở về Nguyên Anh Ngũ Kiếp Đại Viên Mãn. Thành quả Linh Tàng đã được đặt lại.',
