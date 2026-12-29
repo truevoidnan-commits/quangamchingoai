@@ -50,7 +50,7 @@ export function tryMatchChapterHeader(line, source = 'text') {
   const structured = source === 'heading' || source === 'toc'
   const explicit = Boolean(delimiter || prefix || cn)
   if (!structured && !explicit && name &&
-      (!num || title.length > 140 || /[.。…;]$/u.test(name) || /^\p{Ll}/u.test(name))) return null
+      ((!num && !extra) || title.length > 140 || /[.。…;]$/u.test(name) || /^\p{Ll}/u.test(name))) return null
   if (cn && !structured && /[。；]$/u.test(name)) return null
   if (extra && !num && !explicit && name && !/^\s/.test(tail)) return null
   return { raw, title:raw, normalized:title, number, num, part, partPrefix, name, source,
@@ -58,7 +58,7 @@ export function tryMatchChapterHeader(line, source = 'text') {
     confidence: structured || explicit ? 'strong' : 'context' }
 }
 
-export const isExtraChapter = title => Boolean(tryMatchChapterHeader(title)?.isExtra)
+export const isExtraChapter = title => Boolean(tryMatchChapterHeader(title, 'heading')?.isExtra)
 
 // Missing numbers are counted once, even if a later out-of-order chapter fills a gap.
 export function analyzeChapterSequence(chapters, existingChapters = []) {

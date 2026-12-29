@@ -107,9 +107,40 @@ function fallback(result) {
   return result
 }
 
+// Only infer ambiguous lowercase titles inside an unbroken numbered run.
+function inferTitles(lines) {
+  const inferred = new Set()
+  let previous = null
+  let pending = []
+  for (let i=0;i<lines.length;i++) {
+    const line=lines[i].trim()
+    if (!/^(?:chương|chuong|chapter|chap)\s+\d+/iu.test(line)) continue
+    const header=tryMatchChapterHeader(line)
+    if (header) {
+      if (previous !== null && header.number === previous + pending.length + 1 && !header.part)
+        for (const index of pending) inferred.add(index)
+      previous=header.part ? null : header.number
+      pending=[]
+    } else if (previous !== null) {
+      const candidate=tryMatchChapterHeader(line,'heading')
+      if (candidate && !candidate.part && candidate.number === previous + pending.length + 1 &&
+          line.length <= 140 && /^\p{Ll}/u.test(candidate.name) &&
+          !/[.。…;]$/u.test(line) && !/^(?:của|đã|là|trong|này|được|có|sẽ|vừa)(?:\s|$)/iu.test(candidate.name)) {
+        pending.push(i)
+      } else {
+        previous=null
+        pending=[]
+      }
+    }
+  }
+  return inferred
+}
+
 export function parseTxtFile(text,filename='') {
   const out=collector('\n')
-  for (const line of text.replace(/^\ufeff/,'').split(/\r\n?|\n/)) out.line(line)
+  const lines=text.replace(/^\ufeff/,'').split(/\r\n?|\n/)
+  const inferred=inferTitles(lines)
+  lines.forEach((line,i)=>out.line(line,inferred.has(i)?'heading':'text'))
   const {chapters,prelude}=fallback(out.finish())
   return {title:filename.replace(/\.[^.]+$/,'').trim(),description:prelude,prelude,chapters}
 }
@@ -180,11 +211,13 @@ function consumeHtml(doc,entries,out) {
   const rows=[]
   let buffer='',labels=[...(anchors.get('')||[])],heading=false
   anchors.delete('')
+  let anchored=false
   function flush() {
     const text=buffer.trim()
     buffer=''
     if (!text) return
-    rows.push({text,source:heading?'heading':'text',labels})
+    rows.push({text,source:heading?'heading':'text',labels,anchored})
+    anchored=false
     labels=[]
   }
   function walk(el) {
@@ -204,7 +237,7 @@ function consumeHtml(doc,entries,out) {
     const block=blocks.test(tag) || tag==='br'
     const id=el.id || el.getAttribute('name')
     if (block || anchors.has(id)) flush()
-    if (anchors.has(id)) { labels.push(...anchors.get(id)); anchors.delete(id) }
+    if (anchors.has(id)) { anchored=true; labels.push(...anchors.get(id)); anchors.delete(id) }
     const prev=heading
     if (/^h[1-6]$/i.test(tag) || el.getAttribute('role')==='heading' ||
         (tag==='p' && el.querySelector('b,strong') && el.getAttribute('align')==='center')) heading=true
@@ -223,7 +256,17 @@ function consumeHtml(doc,entries,out) {
   const count=out.count()
   const hasNumbered=rows.some(row=>tryMatchChapterHeader(row.text,row.source))
   const headingOnly=!hasNumbered && !entries.length && !navigation.size
-  for(const row of rows) {
+  const inferred=inferTitles(rows.map(row=>row.text))
+  for(const [index,row] of rows.entries()) {
+    if (inferred.has(index)) row.source='heading'
+    // A fragment directly targeting a heading is stronger than a file-level label.
+    if (row.anchored && row.source==='heading' && !tryMatchChapterHeader(row.text,'heading') &&
+        row.labels.every(label=>!tryMatchChapterHeader(label,'toc'))) {
+      out.line(row.text,'heading',[row.text])
+      if (row.labels.some(label=>key(label)!==key(row.text)))
+        out.warn('conflict','Mục lục “'+row.labels.join(' / ')+'” khác tiêu đề “'+row.text+'”')
+      continue
+    }
     if (headingOnly && row.source==='heading' && !tocTitle.test(headerKey(row.text))) {
       out.line(row.text,'heading',[row.text])
       out.warn('uncertain','Dùng heading không có số làm tiêu đề, cần kiểm tra trang phụ')
