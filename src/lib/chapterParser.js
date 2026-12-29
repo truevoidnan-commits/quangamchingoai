@@ -107,32 +107,53 @@ function fallback(result) {
   return result
 }
 
-// Only infer ambiguous lowercase titles inside an unbroken numbered run.
+// Infer a weak title only when body lines separate it from the surrounding
+// headings. At a file edge require two matching candidates and one anchor.
 function inferTitles(lines) {
   const inferred = new Set()
-  let previous = null
-  let pending = []
-  for (let i=0;i<lines.length;i++) {
-    const line=lines[i].trim()
-    if (!/^(?:chương|chuong|chapter|chap)\s+\d+/iu.test(line)) continue
-    const header=tryMatchChapterHeader(line)
-    if (header) {
-      if (previous !== null && header.number === previous + pending.length + 1 && !header.part)
-        for (const index of pending) inferred.add(index)
-      previous=header.part ? null : header.number
-      pending=[]
-    } else if (previous !== null) {
-      const candidate=tryMatchChapterHeader(line,'heading')
-      if (candidate && !candidate.part && candidate.number === previous + pending.length + 1 &&
-          line.length <= 140 && /^\p{Ll}/u.test(candidate.name) &&
-          !/[.。…;]$/u.test(line) && !/^(?:của|đã|là|trong|này|được|có|sẽ|vừa)(?:\s|$)/iu.test(candidate.name)) {
-        pending.push(i)
-      } else {
-        previous=null
-        pending=[]
+  let previous = null, pending = [], body = false
+  function finish(next) {
+    if (pending.length && body) {
+      const first = pending[0].number
+      const left = previous === first - 1
+      const right = next === first + pending.length
+      if ((left && right) || (pending.length >= 2 &&
+          ((previous == null && right) || (left && next == null)))) {
+        for (const item of pending) inferred.add(item.index)
       }
     }
+    pending = []
   }
+  for (let i=0; i<lines.length; i++) {
+    const line=lines[i].trim()
+    if (!line) continue
+    if (!/^(?:ch|đệ\s|thứ\s|phiên\s*ngoại|ngoại\s*truyện|extra\s|side\s*story|第|番外)/iu.test(line)) {
+      body=true
+      continue
+    }
+    const header=tryMatchChapterHeader(line)
+    if (header) {
+      const number=header.isExtra || header.part ? null : header.number
+      finish(number)
+      previous=number
+      body=false
+      continue
+    }
+    const candidate=tryMatchChapterHeader(line,'heading')
+    if (!candidate || candidate.isExtra || candidate.part || line.length>140 ||
+        !/^\p{Ll}/u.test(candidate.name) || /[.。…;]$/u.test(line) ||
+        /^(?:của|đã|là|trong|này|được|có|sẽ|vừa|nói về|kể về|đề cập|giải thích|nằm trong|cho biết|ghi rõ|kết thúc tại)(?:\s|$)/iu.test(candidate.name)) {
+      body=true
+      continue
+    }
+    const expected=pending.length ? pending.at(-1).number+1 : previous==null ? candidate.number : previous+1
+    if (candidate.number!==expected || (!body && (previous!=null || pending.length))) {
+      previous=null
+      pending=[]
+    } else pending.push({index:i, number:candidate.number})
+    body=false
+  }
+  finish(null)
   return inferred
 }
 
@@ -211,12 +232,12 @@ function consumeHtml(doc,entries,out) {
   const rows=[]
   let buffer='',labels=[...(anchors.get('')||[])],heading=false
   anchors.delete('')
-  let anchored=false
+  let anchored=false, semantic=false
   function flush() {
     const text=buffer.trim()
     buffer=''
     if (!text) return
-    rows.push({text,source:heading?'heading':'text',labels,anchored})
+    rows.push({text,source:heading?'heading':'text',labels,anchored,semantic})
     anchored=false
     labels=[]
   }
@@ -238,13 +259,15 @@ function consumeHtml(doc,entries,out) {
     const id=el.id || el.getAttribute('name')
     if (block || anchors.has(id)) flush()
     if (anchors.has(id)) { anchored=true; labels.push(...anchors.get(id)); anchors.delete(id) }
-    const prev=heading
-    if (/^h[1-6]$/i.test(tag) || el.getAttribute('role')==='heading' ||
+    const prev=heading, previousSemantic=semantic
+    if (/^h[1-6]$/i.test(tag) || el.getAttribute('role')==='heading') semantic=true
+    if (semantic ||
         (tag==='p' && el.querySelector('b,strong') && el.getAttribute('align')==='center')) heading=true
     for(let child=el.firstChild;child;child=child.nextSibling) walk(child)
     if (block || (/^(b|strong)$/.test(tag) && el.nextSibling?.nodeType===3 &&
         el.nextSibling.textContent.trim() && tryMatchChapterHeader(buffer) && !/^\s*chương\s*\d+\s*[-:]*\s*$/iu.test(buffer))) flush()
     heading=prev
+    semantic=previousSemantic
   }
   walk(root)
   flush()
@@ -255,25 +278,42 @@ function consumeHtml(doc,entries,out) {
   if (!rows.length && (navigation.size || root.querySelector('nav'))) return
   const count=out.count()
   const hasNumbered=rows.some(row=>tryMatchChapterHeader(row.text,row.source))
+  // Front matter may start with a TOC-linked book title above the link list.
+  const frontIndex=!out.hasChapter() && !hasNumbered && navigation.size>0
   const headingOnly=!hasNumbered && !entries.length && !navigation.size
   const inferred=inferTitles(rows.map(row=>row.text))
   for(const [index,row] of rows.entries()) {
     if (inferred.has(index)) row.source='heading'
-    // A fragment directly targeting a heading is stronger than a file-level label.
-    if (row.anchored && row.source==='heading' && !tryMatchChapterHeader(row.text,'heading') &&
-        row.labels.every(label=>!tryMatchChapterHeader(label,'toc'))) {
+    // A semantic heading can establish a boundary even when the TOC only
+    // supplies a volume label, or omits this heading entirely.
+    const named = !frontIndex && (row.semantic || row.anchored || headingOnly)
+    if (named && row.source==='heading' && !tryMatchChapterHeader(row.text,'heading') &&
+        !tocTitle.test(headerKey(row.text))) {
+      const next=rows[index+1]
+      const group=/^(?:quyển|tập|phần|volume|part|book)\s+(?:\d+|[ivxlcdm]+)(?:$|[\s:.-])/iu.test(headerKey(row.text))
+      if (group && next && (next.source==='heading' || tryMatchChapterHeader(next.text))) {
+        out.line(row.text)
+        continue
+      }
+      // A matching TOC name may be the only source of a number or extra label.
+      const matching=row.labels.find(label=>{
+        const header=tryMatchChapterHeader(label,'toc')
+        return header && key(header.name)===key(row.text)
+      })
+      if (matching) {
+        out.line(row.text,'heading',[matching,...row.labels.filter(label=>label!==matching)])
+        continue
+      }
       out.line(row.text,'heading',[row.text])
       if (row.labels.some(label=>key(label)!==key(row.text)))
         out.warn('conflict','Mục lục “'+row.labels.join(' / ')+'” khác tiêu đề “'+row.text+'”')
-      continue
-    }
-    if (headingOnly && row.source==='heading' && !tocTitle.test(headerKey(row.text))) {
-      out.line(row.text,'heading',[row.text])
-      out.warn('uncertain','Dùng heading không có số làm tiêu đề, cần kiểm tra trang phụ')
+      else if (!row.labels.length)
+        out.warn('uncertain','Dùng heading không có số làm tiêu đề, cần kiểm tra trang phụ')
       continue
     }
     // A package/volume label can point to the same file as a chapter.
     // Keep unmatched introductory text, not an invented empty chapter.
+    if (frontIndex) row.labels=[]
     if (row.labels.length && (hasNumbered || navigation.size)) {
       const specific=row.labels.filter(label=>tryMatchChapterHeader(label,'toc') || key(label)===key(row.text))
       if (specific.length || !tryMatchChapterHeader(row.text,row.source)) row.labels=specific

@@ -136,3 +136,43 @@ test('manual and imported unnumbered extra titles agree',async()=>{
   }
   assert.equal(match('Phiên ngoại của câu chuyện này vẫn chưa kết thúc.'),null)
 })
+
+test('weak titles require surrounding bodies, plausible wording and a supported run',()=>{
+  for (const sentence of ['Chương 2 nói về cách luyện kiếm','Chương 2 giải thích bí quyết',
+    'Chương 2 nằm trong tập đầu','Chương 2 kết thúc tại đây','Chương 2 thử thách.']){
+    const rows=parse('Chương 1\nA\n'+sentence+'\nB\nChương 3\nC')
+    assert.deepEqual(rows.map(c=>c.content),['A\n'+sentence+'\nB','C'])
+  }
+  for (const titles of [['Chương 1 mở đầu','Chương 2 thử thách?','Chương 3: Kết'],
+    ['Chương 1: Mở','Chương 2 thử thách','Chương 3 kết thúc!'],
+    ['Chương 1: Mở','Chương 2 bắt đầu','Chương 3 tiếp tục','Chương 4: Kết']]){
+    const chapters=parse(titles.map((t,i)=>t+'\n'+i).join('\n'))
+    assert.deepEqual(chapters.map(c=>c.title),titles)
+    assert.deepEqual(chapters.map(c=>c.content),titles.map((_,i)=>String(i)))
+  }
+  for (const candidate of ['Chương 4 sai số','Chương 1 trùng','Chương 2 '+ 'a'.repeat(150)]){
+    const rows=parse('Chương 1\nA\n'+candidate+'\nB\nChương 3\nC')
+    assert.deepEqual(rows.map(c=>c.content),['A\n'+candidate+'\nB','C'])
+  }
+  assert.deepEqual(parse('Chương 3\nA\nChương 1.10: thử thách\nB\nChương 1.11: xong\nC').map(c=>c.content),['A','B','C'])
+})
+
+test('extra labels, ordinary sentences and explicit manual classification',async()=>{
+  const {isExtraChapter,formatChapterTitle,formatManualTitle}=await import('../src/lib/chapterHeader.js')
+  for (const title of ['Phiên ngoại Mùa xuân','Ngoại truyện Mùa xuân','Phiên ngoại 1: Mùa xuân',
+    'Phiên ngoại: Mùa xuân','Phiên ngoại','Extra 1: Wedding','Side Story 1: Wedding','番外']){
+    assert.equal(match(title).isExtra,true)
+    assert.equal(isExtraChapter(title),true)
+    assert.equal(parse(title+'\nA')[0].isExtra,true)
+    assert.match(formatChapterTitle(title),/^Phiên ngoại/)
+  }
+  for (const sentence of ['Phiên ngoại của câu chuyện này vẫn chưa kết thúc.','Ngoại truyện này do hắn viết.']){
+    assert.equal(match(sentence),null)
+    assert.equal(isExtraChapter(sentence),false)
+    assert.equal(formatChapterTitle(sentence),sentence)
+    assert.equal(parse('Chương 1\n'+sentence)[0].content,sentence)
+  }
+  assert.equal(formatManualTitle('Chương 1.10: Mở',true),'Phiên ngoại 1.10: Mở')
+  assert.equal(formatManualTitle('Extra 2: Spring',false),'Chương 2: Spring')
+  assert.equal(formatManualTitle('Phiên ngoại Mùa xuân',false),'Mùa xuân')
+})

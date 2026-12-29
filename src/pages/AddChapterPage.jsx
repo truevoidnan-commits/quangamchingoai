@@ -1,4 +1,4 @@
-import { formatChapterTitle } from '../lib/chapterHeader';
+import { formatChapterTitle, formatManualTitle } from '../lib/chapterHeader';
 import ChapterPreview from '../components/ChapterPreview';
 import Icon, { IconPen, IconUpload, IconFile } from '../components/ui/Icon';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -51,6 +51,7 @@ export default function AddChapterPage() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [order, setOrder] = useState('');
+  const manualType = useRef(false);
   const [isExtra, setIsExtra] = useState(false);
   const [extraLabel, setExtraLabel] = useState('');
   const [savingSingle, setSavingSingle] = useState(false);
@@ -128,7 +129,7 @@ export default function AddChapterPage() {
       } else if (chapters.length) {
         setTitle(chapters[0].title);
         setContent(chapters[0].content);
-        setIsExtra(chapters[0].isExtra);
+        if (!manualType.current) setIsExtra(chapters[0].isExtra);
       }
     } catch (err) {
       alert('Không thể đọc file: ' + err.message);
@@ -158,7 +159,7 @@ export default function AddChapterPage() {
       const chapter = {
         id: isEdit ? chapterId : nanoid(),
         novelId,
-        title: isEdit ? title : formatChapterTitle(title.trim()),
+        title: isEdit ? title : formatManualTitle(title.trim(), isExtra),
         content: processedContent,
         order: newOrder,
         isExtra,
@@ -382,7 +383,7 @@ export default function AddChapterPage() {
                 value={title}
                 onChange={e => {
                   setTitle(e.target.value);
-                  if (!isEdit) setIsExtra(isExtraChapter(e.target.value));
+                  if (!isEdit && !manualType.current) setIsExtra(isExtraChapter(e.target.value));
                 }}
                 placeholder="Vd: Chương 1: Khởi đầu..."
                 className={styles.input}
@@ -413,7 +414,7 @@ export default function AddChapterPage() {
                   <input
                     type="checkbox"
                     checked={isExtra}
-                    onChange={e => setIsExtra(e.target.checked)}
+                    onChange={e => { manualType.current = true; setIsExtra(e.target.checked); }}
                     id="ch-is-extra"
                     className={styles.checkbox}
                   />

@@ -49,7 +49,7 @@ export function tryMatchChapterHeader(line, source = 'text') {
   const part = (sub?.[1] || prefix?.[1] || suffix?.[1] || '').toLowerCase()
   const structured = source === 'heading' || source === 'toc'
   const explicit = Boolean(delimiter || prefix || cn)
-  if (!structured && !explicit && name &&
+  if ((!structured || (extra && !num)) && !explicit && name &&
       ((!num && !extra) || title.length > 140 || /[.。…;]$/u.test(name) || /^\p{Ll}/u.test(name))) return null
   if (cn && !structured && /[。；]$/u.test(name)) return null
   if (extra && !num && !explicit && name && !/^\s/.test(tail)) return null
@@ -139,3 +139,13 @@ export function getChapterDisplayParts(value) {
 }
 
 export const formatChapterTitle = value => getChapterDisplayParts(value).title
+
+// Explicit classification wins in the new-chapter form. Do not invent a
+// number when the user turns an unnumbered extra into a regular chapter.
+export function formatManualTitle(value, isExtra) {
+  const parts=getChapterDisplayParts(value)
+  if (!parts.prefix || parts.isExtra===isExtra) return parts.title
+  if (parts.number==null) return parts.name || value
+  const label=isExtra ? 'Phiên ngoại' : 'Chương'
+  return label + parts.title.slice((parts.isExtra ? 'Phiên ngoại' : 'Chương').length)
+}

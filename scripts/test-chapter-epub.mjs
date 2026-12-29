@@ -70,6 +70,35 @@ try {
   assert.deepEqual(mixed.chapters.map(c=>c.title),['Bình minh','Hoàng hôn','Chương 3: Kết'])
   assert.deepEqual(mixed.chapters.map(c=>c.content),['A','B','C'])
   assert.ok(mixed.chapters.slice(0,2).every(c=>c.warnings.some(w=>w.category==='conflict')))
+  const cases=await page.evaluate(async()=>{
+    const {extractChaptersFromHtml}=await import('/src/lib/chapterParser.js')
+    const parse=(text,labels=[])=>extractChaptersFromHtml(
+      new DOMParser().parseFromString(text,'text/html'),'',labels)
+    const titles=['Phiên ngoại Mùa xuân','Ngoại truyện Mùa xuân','Phiên ngoại 1: Mùa xuân',
+      'Phiên ngoại: Mùa xuân','Phiên ngoại','Extra 1: Wedding','Side Story 1: Wedding','番外']
+    return [
+      parse('<h2>Đầu</h2>A<h2>Chương 2</h2>B<h2>Giữa</h2>C<h2>Chương 4</h2>D',[{id:'',label:'Quyển I'}]),
+      parse('<h1>Phần I</h1><a id="a"></a><h2>Mở</h2>A<h2 id="b">Chương 2</h2>B',
+        [{id:'a',label:'Lời mở đầu'},{id:'b',label:'Hồi hai'}]),
+      parse('<span id="a"></span><p align="center"><b>Tên sách</b></p><p>Giới thiệu sách</p>'+
+        '<p><a href="a">Chương 1</a></p><p><a href="b">Chương 2</a></p>',[{id:'a',label:'Tên quyển'}]),
+      parse(titles.map(t=>'<p>'+t+'</p>A').join('')),
+      parse('<p>Chương 1</p>A<p>Chương 2 thử thách</p>B<p>Chương 3</p>C'),
+      parse('<h2 id="a">Xuân</h2>A<h2 id="b">Thu</h2>B',
+        [{id:'a',label:'Phiên ngoại: Xuân'},{id:'b',label:'Chương 2: Thu'}])
+    ]
+  })
+  assert.equal(cases[0].prelude,'')
+  assert.deepEqual(cases[0].chapters.map(c=>c.content),['A','B','C','D'])
+  assert.deepEqual(cases[1].chapters.map(c=>c.content),['A','B'])
+  assert.equal(cases[1].chapters[0].title,'Mở')
+  assert.equal(cases[2].chapters.length,0)
+  assert.equal(cases[2].prelude,'Tên sách\n\nGiới thiệu sách')
+  assert.equal(cases[3].chapters.length,8)
+  assert.ok(cases[3].chapters.every(c=>c.isExtra && c.content==='A'))
+  assert.deepEqual(cases[4].chapters.map(c=>c.content),['A','B','C'])
+  assert.deepEqual(cases[5].chapters.map(c=>[c.title,c.isExtra,c.content]),
+    [['Phiên ngoại: Xuân',true,'A'],['Chương 2: Thu',false,'B']])
   const pairs=await page.evaluate(async()=>{
     const {extractChaptersFromHtml}=await import('/src/lib/chapterParser.js')
     function pair(first,next){
