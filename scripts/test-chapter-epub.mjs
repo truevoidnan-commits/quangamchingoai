@@ -60,6 +60,16 @@ try {
       parse('<p><a href="#a">Chương 1</a></p><p>A</p><p><a href="#b">Chương 2</a></p><p>B</p>')]
   })
   for(const rows of plain)assert.deepEqual(rows.map(c=>c.content),['A','B'])
+  const mixed=await page.evaluate(async()=>{
+    const {extractChaptersFromHtml}=await import('/src/lib/chapterParser.js')
+    const doc=new DOMParser().parseFromString(
+      '<h2 id="a">Bình minh</h2><p>A</p><h2 id="b">Hoàng hôn</h2><p>B</p><h2>Chương 3: Kết</h2><p>C</p>','text/html')
+    return extractChaptersFromHtml(doc,'',[{id:'a',label:'Mở đầu'},{id:'b',label:'Kết thúc'}])
+  })
+  assert.equal(mixed.prelude,'')
+  assert.deepEqual(mixed.chapters.map(c=>c.title),['Bình minh','Hoàng hôn','Chương 3: Kết'])
+  assert.deepEqual(mixed.chapters.map(c=>c.content),['A','B','C'])
+  assert.ok(mixed.chapters.slice(0,2).every(c=>c.warnings.some(w=>w.category==='conflict')))
   const pairs=await page.evaluate(async()=>{
     const {extractChaptersFromHtml}=await import('/src/lib/chapterParser.js')
     function pair(first,next){

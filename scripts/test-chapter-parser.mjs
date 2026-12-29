@@ -115,3 +115,24 @@ test('interleaving, duplicate titles, gaps, backward and existing chapters',()=>
   assert.equal(analyze(ch.slice(1),ch.slice(0,1)).counts.duplicate,1)
   assert.equal(analyze(parse('Chương 1\nChương 2\nB')).counts.empty,1)
 })
+
+test('lowercase titles require consecutive numbers and reject prose',()=>{
+  const chapters=parse('Chương 1: Mở\nA\nChương 2 thử thách\nB\nChương 3: Kết\nC')
+  assert.deepEqual(chapters.map(c=>c.content),['A','B','C'])
+  for (const sentence of ['Chương 2 của công pháp này vô cùng huyền diệu.', 'Chương 2 đã giải thích rõ vấn đề đó']) {
+    const rows=parse('Chương 1\nA\n'+sentence+'\nB\nChương 3\nC')
+    assert.equal(rows.length,2)
+    assert.ok(rows[0].content.includes(sentence))
+  }
+  assert.equal(parse('Chương 1\nA\nChương 2 thử thách\nB').length,1)
+})
+
+test('manual and imported unnumbered extra titles agree',async()=>{
+  const {isExtraChapter,formatChapterTitle}=await import('../src/lib/chapterHeader.js')
+  for(const title of ['Phiên ngoại Mùa xuân','Ngoại truyện Mùa xuân']){
+    assert.equal(isExtraChapter(title),true)
+    assert.equal(formatChapterTitle(title),'Phiên ngoại: Mùa xuân')
+    assert.equal(parse('Chương 1\nA\n'+title+'\nB')[1].isExtra,true)
+  }
+  assert.equal(match('Phiên ngoại của câu chuyện này vẫn chưa kết thúc.'),null)
+})
