@@ -1,3 +1,4 @@
+import { formatChapterTitle } from '../lib/chapterHeader';
 import { useState } from 'react';
 import { downloadOrShareBackupFile } from '../lib/backup/backupEngine.js';
 import { inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
@@ -36,8 +37,10 @@ function ChapterSide({ name, chapter, deleted }) {
   return (
     <div>
       <dt>{name}</dt>
-      <dd>{chapter?.order == null ? chapter?.title ?? 'Không có trong bản này' :
-        `Chương ${chapter.order + 1} · ${chapter.title || 'Không có tiêu đề'}`}</dd>
+      <dd>{formatChapterTitle(chapter?.title) || 'Không có trong bản này'}
+        {chapter?.title && chapter.title !== formatChapterTitle(chapter.title) &&
+          <details><summary>Tiêu đề gốc</summary>{chapter.title}</details>}
+      </dd>
       <dd>Cập nhật {timestamp(chapter?.updatedAt)}{deleted ? ' · Có dấu xóa' : ''}</dd>
     </div>
   );
@@ -96,12 +99,12 @@ function ComparisonPreview({ comparison }) {
         <h4>Xem trước phương án phục hồi</h4>
         <p>Chỉ xem trước · {changes.length} chương dự kiến thay đổi · {plan.length - changes.length} chương giữ nguyên.</p>
         {changes.length > 0 && <ul>{changes.map(chapter => <li key={chapter.id}>
-          {chapter.title || chapter.id} ({chapter.id}) · dùng bản {chapter.side === 'local' ? 'Local' : 'Cloud'}
+          {formatChapterTitle(chapter.title) || chapter.id} ({chapter.id}) · dùng bản {chapter.side === 'local' ? 'Local' : 'Cloud'}
           {' → '}{chapter.change === 'local' ? 'Local' : 'Cloud'}
         </li>)}</ul>}
         <details><summary>Chương giữ nguyên ({plan.length - changes.length})</summary>
           <ul>{plan.filter(chapter => !chapter.change).map(chapter => <li key={chapter.id}>
-            {chapter.title || chapter.id} ({chapter.id})
+            {formatChapterTitle(chapter.title) || chapter.id} ({chapter.id})
           </li>)}</ul>
         </details>
       </section>}
@@ -116,7 +119,7 @@ function ComparisonPreview({ comparison }) {
       <ul className={styles.novelDiagnosticChapters}>
         {groupRows.map(chapter => <li key={chapter.id}>
           <details>
-            <summary>{chapter.title || chapter.id} · {groups[chapter.group]}</summary>
+            <summary>{formatChapterTitle(chapter.title) || chapter.id} · {groups[chapter.group]}</summary>
             <p>Chapter ID {chapter.id} · {label(chapter.baseStatus)}</p>
             <p>Local {chapter.local?.characters ?? 'vắng'} · Cloud {chapter.cloud?.characters ?? 'vắng'}
               {chapter.lengthDelta !== null && ' · Chênh Cloud − Local ' + chapter.lengthDelta + ' ký tự'}</p>

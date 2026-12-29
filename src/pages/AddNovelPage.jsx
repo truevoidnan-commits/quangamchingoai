@@ -1,3 +1,5 @@
+import { formatChapterTitle } from '../lib/chapterHeader';
+import ChapterPreview from '../components/ChapterPreview';
 import React, { useState, useRef, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
@@ -44,7 +46,6 @@ export default function AddNovelPage() {
   const [saving, setSaving] = useState(false);
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [rawImageForCrop, setRawImageForCrop] = useState('');
-  const [showAllAnomalies, setShowAllAnomalies] = useState(false);
 
   const fileRef = useRef(null);
 
@@ -152,7 +153,7 @@ export default function AddNovelPage() {
 
       if (parsedChapters.length > 0) {
         const chapters = parsedChapters.map(ch => ({
-          ...ch,
+          title: formatChapterTitle(ch.title), content: ch.content, isExtra: ch.isExtra, order: ch.order,
           id: nanoid(),
           novelId,
         }));
@@ -187,7 +188,7 @@ export default function AddNovelPage() {
     }
   };
 
-  const sequenceAnalysis = analyzeChapterSequence(parsedChapters);
+
 
   return (
     <PageShell backdrop="text">
@@ -376,67 +377,7 @@ export default function AddNovelPage() {
           )}
 
           {parsedChapters.length > 0 && (
-            <div className={styles.parseResult}>
-              <div className={styles.parseResultHeader}>
-                <span className={styles.parseSuccess}>
-                  <GlyphIcon value="check-circle" size={16} /> Đã nhận diện được <strong>{parsedChapters.length}</strong> chương
-                  {parsedChapters.filter((c) => c.isExtra).length > 0 && (
-                    <span className={styles.extraBadge}>
-                      {parsedChapters.filter((c) => c.isExtra).length} ngoại truyện
-                    </span>
-                  )}
-                </span>
-              </div>
-
-              {/* Anomaly Check */}
-              {sequenceAnalysis.anomalies.length > 0 ? (
-                <div className={styles.anomalyWarningBox}>
-                  <div className={styles.anomalyHeader}>
-                    <Icon name="alert-triangle" size={15} />
-                    <strong>Phát hiện {sequenceAnalysis.anomalies.length} vị trí nhảy số bất thường:</strong>
-                  </div>
-                  <div className={styles.anomalyList}>
-                    {sequenceAnalysis.anomalies.slice(0, showAllAnomalies ? sequenceAnalysis.anomalies.length : 5).map((a, idx) => (
-                      <div key={idx} className={styles.anomalyItem}>
-                        <span className={styles.anomalyBadge}>Mục #{a.index}</span>
-                        <span className={styles.anomalyMsg}>{a.message}</span>
-                      </div>
-                    ))}
-                    {sequenceAnalysis.anomalies.length > 5 && (
-                      <button
-                        type="button"
-                        className={styles.toggleAnomalyBtn}
-                        onClick={() => setShowAllAnomalies(!showAllAnomalies)}
-                      >
-                        {showAllAnomalies ? '▲ Thu gọn' : `▼ Xem toàn bộ ${sequenceAnalysis.anomalies.length} cảnh báo`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className={styles.perfectSequenceBox}>
-                  <GlyphIcon value="check-circle" size={15} />
-                  <span><strong>Thứ tự số chương liền mạch:</strong> Các chương tăng tiến liên tục (+1), không nhảy số.</span>
-                </div>
-              )}
-
-              <div className={styles.chapterPreviewList}>
-                {parsedChapters.slice(0, 5).map((ch, i) => (
-                  <div key={i} className={styles.chapterPreviewItem}>
-                    <span className={styles.chapterPreviewNum}>{i + 1}</span>
-                    <span className={styles.chapterPreviewTitle}>
-                      {ch.title}
-                      {ch.isExtra && <span className={styles.extraTag}>Ngoại truyện</span>}
-                    </span>
-                  </div>
-                ))}
-                {parsedChapters.length > 5 && (
-                  <div className={styles.chapterPreviewMore}>
-                    ...và {parsedChapters.length - 5} chương tiếp theo
-                  </div>
-                )}
-              </div>
-            </div>
+            <ChapterPreview chapters={parsedChapters}/>
           )}
         </div>
       </Card>

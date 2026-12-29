@@ -1,3 +1,4 @@
+import { formatChapterTitle } from '../../lib/chapterHeader';
 import React, { useState, useEffect, useRef } from 'react';
 import { countMatchesInNovel, replaceTextInNovel } from '../../lib/db';
 import styles from './GlobalReplaceModal.module.css';
@@ -251,7 +252,7 @@ export default function GlobalReplaceModal({
       console.error('Lỗi hoàn tác toàn truyện:', err);
       if (err.code === 'SNAPSHOT_CONFLICT' && Array.isArray(err.conflicts)) {
         const conflictDetails = err.conflicts
-          .map((c) => `- ${c.title || `Chương ${c.order}`}: ${c.reason}`)
+          .map((c) => `- ${formatChapterTitle(c.title) || c.id}: ${c.reason}`)
           .join('\n');
         alert(`HOÀN TÁC BỊ HỦY DO XUNG ĐỘT DỮ LIỆU:\n\n${err.message}\n\nDanh sách xung đột:\n${conflictDetails}\n\nBản sao lưu vẫn được bảo toàn an toàn.`);
       } else {

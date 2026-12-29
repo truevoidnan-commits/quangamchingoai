@@ -1,3 +1,4 @@
+import { formatChapterTitle } from '../lib/chapterHeader';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
@@ -761,6 +762,19 @@ export default function ReaderPage() {
       isTitle = true;
       startOffset = getTextOffsetInNode(titleEl, range.startContainer, range.startOffset);
       endOffset = getTextOffsetInNode(titleEl, range.endContainer, range.endOffset);
+      // Offsets in a normalized display label may not exist in the stored title.
+      const original = chapter.title;
+      const display = formatChapterTitle(original);
+      if (original !== display) {
+        const delta = original.length - display.length;
+        if (original.endsWith(display.slice(startOffset))) {
+          startOffset += delta;
+          endOffset += delta;
+        } else if (!original.startsWith(display.slice(0, endOffset))) {
+          setSelectionData(null);
+          return;
+        }
+      }
     } else if (startPEl && endPEl) {
       startParaIndex = parseInt(startPEl.getAttribute('data-para-index'), 10);
       endParaIndex = parseInt(endPEl.getAttribute('data-para-index'), 10);
@@ -880,7 +894,7 @@ export default function ReaderPage() {
               console.error('Lỗi hoàn tác toàn bộ truyện:', undoErr);
               if (undoErr.code === 'SNAPSHOT_CONFLICT' && Array.isArray(undoErr.conflicts)) {
                 const conflictDetails = undoErr.conflicts
-                  .map((c) => `- ${c.title || `Chương ${c.order}`}: ${c.reason}`)
+                  .map((c) => `- ${formatChapterTitle(c.title) || c.id}: ${c.reason}`)
                   .join('\n');
                 alert(
                   `HOÀN TÁC BỊ HỦY DO XUNG ĐỘT DỮ LIỆU:\n\n${undoErr.message}\n\nDanh sách xung đột:\n${conflictDetails}\n\nBản sao lưu vẫn được bảo toàn an toàn.`
@@ -1292,7 +1306,7 @@ export default function ReaderPage() {
               className={styles.chapterTitle}
               style={{ color: theme.accent, fontFamily: fontCss }}
             >
-              {highlightText(chapter.title, searchKeyword, styles.readerMark)}
+              {highlightText(formatChapterTitle(chapter.title), searchKeyword, styles.readerMark)}
             </h2>
 
             {paragraphs.map((p, i) => (

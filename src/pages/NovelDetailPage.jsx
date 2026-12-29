@@ -1,3 +1,6 @@
+import { formatChapterTitle } from '../lib/chapterHeader';
+import ChapterWindow from '../components/ChapterWindow';
+import { tryMatchChapterHeader } from '../lib/chapterHeader';
 import usePersistedSort from '../hooks/usePersistedSort';
 import { useState, useEffect, useTransition, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -155,6 +158,7 @@ export default function NovelDetailPage() {
 
   // Jump to chapter state
   const [jumpInput, setJumpInput] = useState('');
+  const [jumpVersion, setJumpVersion] = useState(0);
   const [highlightedChapterId, setHighlightedChapterId] = useState(null);
 
   // Global find & replace modal state
@@ -248,17 +252,17 @@ export default function NovelDetailPage() {
       const numberMatch = cleanQuery.match(/(\d+)/);
       if (numberMatch) {
         const num = parseInt(numberMatch[1], 10);
+        const requested = tryMatchChapterHeader(query,'heading');
         const exactTitleMatch = chapters.find((c) => {
-          const titleLower = c.title.toLowerCase();
-          const m =
-            titleLower.match(/(?:chương|thứ|đệ|phiên ngoại|ngoại truyện|hồi|quyển|ch\.|c)\s*(\d+)/i) ||
-            titleLower.match(/^(\d+)(?:[\s.:\-]|$)/);
-          if (m && parseInt(m[1], 10) === num) return true;
-          return false;
+          const header = tryMatchChapterHeader(c.title,'heading');
+          if (Boolean(c.isExtra) !== Boolean(requested?.isExtra)) return false;
+          if (header) return header.number === num && (!requested?.part || requested.part === header.part);
+          const fallback = c.title.match(/^(?:(?:hồi|quyển|ch\.|c)\s*)?(\d+)(?:[\s.:\-]|$)/i);
+          return fallback && Number(fallback[1]) === num;
         });
         if (exactTitleMatch) return exactTitleMatch;
 
-        if (num >= 1 && num <= chapters.length) {
+        if (!requested && num >= 1 && num <= chapters.length) {
           return chapters[num - 1];
         }
       }
@@ -275,10 +279,10 @@ export default function NovelDetailPage() {
   const doScrollToChapter = useCallback((chId) => {
     if (!chId) return;
     setHighlightedChapterId(chId);
-    const el = document.getElementById(`chapter-item-${chId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    setJumpVersion(v => v + 1);
+    requestAnimationFrame(() => {
+      document.getElementById(`chapter-item-${chId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }, []);
 
   const matchedJumpChapter = jumpInput.trim() ? findTargetChapter(jumpInput) : null;
@@ -469,13 +473,13 @@ export default function NovelDetailPage() {
                   >
                     <IconPlay size={16} />
                     <span>
-                      {hasProgress ? `Đọc tiếp Chương ${currentChapterNum}` : 'Bắt đầu đọc (Chương 1)'}
+                      {hasProgress ? 'Đọc tiếp' : 'Bắt đầu đọc'}
                     </span>
                   </button>
 
                   {hasProgress && resumeChapter && (
-                    <span className={styles.resumeChapterHint} title={resumeChapter.title}>
-                      {resumeChapter.title}
+                    <span className={styles.resumeChapterHint} title={formatChapterTitle(resumeChapter.title)}>
+                      {formatChapterTitle(resumeChapter.title)}
                     </span>
                   )}
                 </div>
@@ -795,7 +799,7 @@ export default function NovelDetailPage() {
               {matchedJumpChapter ? (
                 <>
                   <span className={styles.jumpFoundLabel}>
-                    ✓ Khớp: <strong>{matchedJumpChapter.title}</strong>
+                    ✓ Khớp: <strong>{formatChapterTitle(matchedJumpChapter.title)}</strong>
                   </span>
                   <div className={styles.jumpResultBtns}>
                     <button
@@ -865,7 +869,7 @@ export default function NovelDetailPage() {
               >
                 <div className={styles.searchResultTop}>
                   <h3 className={styles.searchResultTitle}>
-                    {highlightText(result.title, searchQuery, styles.highlightMark)}
+                    {highlightText(formatChapterTitle(result.title), searchQuery, styles.highlightMark)}
                   </h3>
                   <div className={styles.searchResultBadges}>
                     {result.isExtra && <span className={styles.badgeExtra}>Ngoại truyện</span>}
@@ -905,17 +909,17 @@ export default function NovelDetailPage() {
 
             {/* Main chapters grid */}
             <div className={styles.chapterGrid}>
-              {mainChapters.map((ch, idx) => (
+              <ChapterWindow items={mainChapters} key={jumpVersion} focusId={highlightedChapterId}>{(ch, idx) => (
                 <ChapterRow
                   key={ch.id}
                   chapter={ch}
                   novelId={activeNovelId}
-                  index={sortOrder === 'asc' ? idx + 1 : chapters.length - idx}
+                  index={sortOrder === 'asc' ? idx + 1 : mainChapters.length - idx}
                   isLastRead={progress?.chapterId === ch.id}
                   isHighlighted={highlightedChapterId === ch.id}
                   onDelete={() => setDeleteChapter(ch)}
                 />
-              ))}
+              )}</ChapterWindow>
             </div>
 
             {/* Extra chapters divider */}
@@ -927,7 +931,7 @@ export default function NovelDetailPage() {
                   <div className={styles.extraLine} />
                 </div>
                 <div className={styles.chapterGrid}>
-                  {extraChapters.map((ch, idx) => (
+                  <ChapterWindow items={extraChapters} key={jumpVersion} focusId={highlightedChapterId}>{(ch, idx) => (
                     <ChapterRow
                       key={ch.id}
                       chapter={ch}
@@ -938,7 +942,7 @@ export default function NovelDetailPage() {
                       isHighlighted={highlightedChapterId === ch.id}
                       onDelete={() => setDeleteChapter(ch)}
                     />
-                  ))}
+                  )}</ChapterWindow>
                 </div>
               </>
             )}
@@ -1068,7 +1072,7 @@ export default function NovelDetailPage() {
           <div className={styles.confirmDialog} onClick={(e) => e.stopPropagation()}>
             <h3 className={styles.confirmTitle}>Xóa chương?</h3>
             <p className={styles.confirmMsg}>
-              Xóa "<strong>{deleteChapter.title}</strong>"? Không thể hoàn tác.
+              Xóa "<strong>{formatChapterTitle(deleteChapter.title)}</strong>"? Không thể hoàn tác.
             </p>
             <div className={styles.confirmActions}>
               <button className="btn-ghost" onClick={() => setDeleteChapter(null)}>
@@ -1109,7 +1113,7 @@ function ChapterRow({ chapter, novelId, index, isExtra, isLastRead, isHighlighte
 
       {/* Title */}
       <span className={`${styles.chapterTitle} ${isLastRead ? styles.lastReadTitle : ''}`}>
-        {chapter.title}
+        {formatChapterTitle(chapter.title)}
       </span>
 
       {/* Badges */}

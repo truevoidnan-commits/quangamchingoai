@@ -1,3 +1,4 @@
+import { formatChapterTitle } from '../lib/chapterHeader';
 import React, { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon, { GlyphIcon } from '../components/ui/Icon';
@@ -206,7 +207,7 @@ export default function SearchPage() {
               >
                 <h3 className={styles.chapterTitle}>
                   <GlyphIcon value="file-text" size={14} />
-                  <span>{highlightMatch(ch.title, query)}</span>
+                  <span>{highlightMatch(formatChapterTitle(ch.title), query)}</span>
                 </h3>
                 {ch.snippet && (
                   <p className={styles.snippet}>

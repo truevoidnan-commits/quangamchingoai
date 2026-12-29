@@ -1,0 +1,125 @@
+import {chromium} from 'playwright'
+import assert from 'node:assert/strict'
+import JSZip from 'jszip'
+import {fixture} from './quy-hu-fixtures.mjs'
+
+const base=process.env.CHAPTER_URL || 'http://127.0.0.1:41904'
+const browser=await chromium.launch({args:['--enable-precise-memory-info']})
+const ctx=await browser.newContext({reducedMotion:'reduce'})
+const p=await ctx.newPage()
+const errors=[]
+p.on('pageerror',err=>errors.push(err.message))
+p.on('dialog',async d=>{errors.push(d.message());await d.dismiss()})
+p.setDefaultTimeout(30000)
+await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort())
+const click=sel=>p.locator(sel).first().click()
+const dbRead=(id)=>p.evaluate(async id=>(await import('/src/lib/db.js')).getChapters(id),id)
+const upload=async (name,buffer)=>{
+  await p.goto(base+'/#/add-novel')
+  await p.waitForSelector('#novel-title')
+  const t=Date.now()
+  await p.locator('#novel-file-input').setInputFiles({name,buffer,mimeType:name.endsWith('epub')?'application/epub+zip':'text/plain'})
+  await p.locator('#import-row-0').waitFor()
+  const ready=Date.now()
+  await click('#import-row-0 button')
+  await p.locator('dialog[open]').waitFor()
+  await p.keyboard.press('Escape')
+  if(name==='gap.txt'){
+    await click('section[aria-label="Đối chiếu chương"] summary')
+    await p.getByText('Thiếu 1 chương',{exact:true}).waitFor()
+    await p.getByRole('button',{name:'Xem vị trí'}).click()
+    await p.locator('#import-row-1[data-active=true]').waitFor()
+    await click('#import-row-1 button')
+    await p.locator('#import-row-1 button[aria-expanded=true]').waitFor()
+    await p.keyboard.press('Escape')
+  }
+  if(process.env.PARSER_EVIDENCE)await p.screenshot({path:process.env.PARSER_EVIDENCE+'/'+name+'.png',fullPage:true})
+  const save=Date.now()
+  await click('#btn-save-novel')
+  await p.waitForURL(/#\/novel\/[^/]+$/)
+  const saved=Date.now()
+  await p.waitForSelector('[id^=chapter-item-]',{timeout:90000})
+  const visible=Date.now()
+  console.log(name,{preview:ready-t,save:saved-save,detail:visible-saved,rows:await p.locator('[id^=chapter-item-]').count(),heap:await p.evaluate(()=>performance.memory.usedJSHeapSize)})
+  return p.url().split('/').at(-1)
+}
+try{
+  const text=n=>Array.from({length:n},(_,i)=>'Chương '+(i+1)+': Tên '+(i+1)+'\nNội dung '+(i+1)).join('\n')
+  if(process.argv.includes('--scale')){
+    for(const n of [4495,10000]){
+      const id=await upload(n+'.txt',Buffer.from(text(n)))
+      const all=await dbRead(id)
+      assert.equal(all.length,n)
+      assert.equal(await p.locator('[id^=chapter-item-]').count(),200)
+      await p.getByLabel('Khoảng chương').selectOption(String(Math.ceil(n/200)-1))
+      await p.locator('[id="chapter-item-'+all.at(-1).id+'"]').waitFor()
+      await p.goto(base+'/#/novel/'+id+'/read/'+all.at(-1).id)
+      await click('[aria-label="Mục lục chương"]:visible')
+      await p.locator('#toc-chapter-'+all.at(-1).id).waitFor()
+      await p.getByLabel('Khoảng chương').selectOption('0')
+      await click('#toc-chapter-'+all[0].id)
+      await p.waitForURL('**/'+all[0].id)
+      all.forEach((c,i)=>assert.equal(c.content,'Nội dung '+(i+1)))
+    }
+  }else{
+    const warningBook=await upload('gap.txt',Buffer.from('Chương 1\nA\nChương 3\nB'))
+    assert.deepEqual((await dbRead(warningBook)).map(c=>c.title),['Chương 1','Chương 3'])
+    const id=await upload('demo.txt',Buffer.from(text(3)))
+    const before=await dbRead(id)
+    assert.equal(before.length,3)
+    const state=fixture(6)
+    state.pityReadingCycles=0
+    await p.evaluate(state=>{
+      localStorage.tcl_cultivation_state_v3=JSON.stringify(state)
+      localStorage.cultivation_pending_seconds='59'
+    },state)
+    const book=base+'/#/novel/'+id
+    await p.goto(book+'/read/'+before[0].id)
+    await p.waitForSelector('#para-0')
+    await p.waitForFunction(()=>JSON.parse(localStorage.tcl_cultivation_state_v3).quyHuReadingCycle?.number>0)
+    const credited=await p.evaluate(()=>JSON.parse(localStorage.tcl_cultivation_state_v3).quyHu.bodies.origin.orthodox.exp[0])
+    assert.ok(credited>state.quyHu.bodies.origin.orthodox.exp[0])
+    console.log('Reading EXP',credited)
+    await click('[aria-label="Chương sau"]:visible')
+    await p.waitForURL('**/'+before[1].id)
+    await click('[aria-label="Mục lục chương"]:visible')
+    await click('[id="toc-chapter-'+before[2].id+'"]')
+    await p.waitForURL('**/'+before[2].id)
+    await p.waitForTimeout(500)
+    const progress=()=>p.evaluate(async id=>(await import('/src/lib/storage.js')).getReadingProgress(id),id)
+    const last=await progress()
+    assert.equal(last.chapterId,before[2].id)
+    await p.goto(book+'/add-chapter')
+    await p.getByText('Thêm từ file',{exact:true}).click()
+    await p.locator('#batch-novel-file-input').setInputFiles({name:'extra.txt',mimeType:'text/plain',
+      buffer:Buffer.from('Phiên ngoại 1: Giữa\nA\nChương 4: Sau\nB\nChương 5: Bỏ thử\nC')})
+    await p.getByLabel('Lọc chương nhập').fill('Bỏ thử')
+    await click('[title="Bỏ chương này"]')
+    await click('#btn-save-batch-chapters')
+    await p.waitForURL(book)
+    await p.reload()
+    const after=await dbRead(id)
+    assert.deepEqual(after.slice(0,3),before)
+    assert.deepEqual(after.slice(3).map(c=>[c.order,c.content,c.isExtra]),[[3,'A',true],[4,'B',false]])
+    assert.deepEqual(await progress(),last)
+    await p.goto(book+'/read/'+before[2].id)
+    await click('[aria-label="Mục lục chương"]:visible')
+    assert.match(await p.locator('[id="toc-chapter-'+after[3].id+'"]').innerText(),/Ngoại truyện/)
+    await p.goto(book+'/add-chapter')
+    await p.locator('#ch-content').fill('Chương 5\nD\nNgoại truyện: Tiếp\nE')
+    await p.getByText('Tách chương từ văn bản').click()
+    await click('#btn-save-batch-chapters')
+    await p.waitForURL(book)
+    assert.equal((await dbRead(id)).length,7)
+    const z=new JSZip()
+    z.file('META-INF/container.xml','<container><rootfile full-path="b.opf"/></container>')
+    z.file('b.opf','<package><manifest><item id="f" href="a.html"/></manifest><spine><itemref idref="f"/></spine></package>')
+    z.file('a.html','<h2>Chương 1</h2><div>A</div><h2>Phiên ngoại</h2><p>B</p><p>Chương 2<br>C</p>')
+    await p.setViewportSize({width:390,height:844})
+    const epub=await upload('demo.epub',await z.generateAsync({type:'nodebuffer'}))
+    assert.deepEqual((await dbRead(epub)).map(c=>c.content),['A','B','C'])
+  }
+  assert.deepEqual(errors,[])
+  console.log('PASS')
+}catch(e){console.error(p.url(),errors,(await p.innerText('body')).slice(-420));throw e}
+finally{await browser.close()}
