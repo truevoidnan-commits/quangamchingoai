@@ -20,22 +20,33 @@ function mergeBody(base, local, cloud) {
   const simple = scalar(base, local, cloud);
   if (simple !== null) return simple;
   const lines = base.split('\n');
+  // Equal line counts do not imply stable paragraph positions. A changed
+  // line reusing another original line may be a move, copy or rotation.
+  const positions = new Map(lines.map((line,i) => [line.trim(), i]));
   const [left, right] = [local, cloud].map(text => range(lines, text.split('\n')))
     .sort((a, b) => a.start - b.start);
   // Do not guess where inserted/deleted or moved paragraphs belong.
   if (left.end > right.start || [left, right].some(edit =>
     !edit.lines.length || edit.end - edit.start !== edit.lines.length ||
-    edit.lines.some((line, i) => Boolean(line.trim()) !== Boolean(lines[edit.start+i].trim())))) return null;
+    edit.lines.some((line, i) => {
+      const original = lines[edit.start + i].trim();
+      const next = line.trim();
+      return Boolean(next) !== Boolean(original) || (next !== original && positions.has(next));
+    }))) return null;
   return lines.slice(0, left.start).concat(left.lines, lines.slice(left.end, right.start),
     right.lines, lines.slice(right.end)).join('\n');
+}
+
+export function sameStructure(a, b) {
+  return a.order === b.order && Boolean(a.isExtra) === Boolean(b.isExtra) &&
+    a.extraLabel === b.extraLabel;
 }
 
 const lf = text => text.replaceAll('\r\n', '\n');
 export function combineText(base, local, cloud) {
   if (!base || !local || !cloud || !base.id || [base, local, cloud].some(c =>
     c.id !== base.id || typeof c.title !== 'string' || typeof c.content !== 'string' ||
-    c.order !== base.order || Boolean(c.isExtra) !== Boolean(base.isExtra) ||
-    c.extraLabel !== base.extraLabel)) return null;
+    !sameStructure(c, base))) return null;
   const title = scalar(...[base, local, cloud].map(c => lf(c.title)));
   if (title === null) return null;
   const content = mergeBody(...[base, local, cloud].map(c => lf(c.content)));

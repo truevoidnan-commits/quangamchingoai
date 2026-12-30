@@ -13,11 +13,13 @@ const chapters = Array.from({ length: 2190 }, (_, order) => ({
   id: `chapter-${order + 1}`, novelId, order, title: `Chapter ${order + 1}`,
   content: `Original text ${order + 1}`, updatedAt: 1000,
 }));
+let loseReply;
 let row, objects, trace, downloadError, metadataError, onDownload, onStaged, beforePublish, enforceLegacyGuard;
 let baseReadErrors, otherRows, cloudProgress, cloudCultivation;
 function reset() {
   row = { id: novelId, user_id: userId, title: 'P0 novel', chapter_count: 2190,
     content_path: path, content_updated_at: 2000, updated_at: 2000, deleted_at: null };
+  loseReply = false;
   objects = new Map([[path, gzipSync(JSON.stringify(chapters))]]);
   trace = [];
   downloadError = metadataError = false;
@@ -148,6 +150,7 @@ async function device(name, mobile) {
         hasObject: key => objects.has(key), failure: metadataError && 'Injected metadata failure',
       });
       if (error) return json(error, metadataError ? 500 : 400);
+      if (loseReply) { loseReply=false; return route.abort('timedout'); }
       if (!data.length) trace.push([name, 'condition rejected', 'rpc']);
       return json(data);
     }
@@ -205,8 +208,16 @@ async function device(name, mobile) {
       const ledger = await import('/src/lib/sync/syncLedger.js');
       const auto = await import('/src/lib/sync/autoSync.js');
       const { supabase } = await import('/src/lib/supabaseClient.js');
-      supabase.auth.getSession = async () => ({ data: { session: { user: { id: userId } } } });
-      supabase.auth.getUser = async () => ({ data: { user: { id: userId } } });
+      const actor = () => Object.hasOwn(window,'actor') ? window.actor : userId;
+      supabase.auth.getUser = async()=>({data:{user:actor()?{id:actor()}:null}});
+      supabase.auth.getSession = async()=>({data:{session:actor()?{user:{id:actor()}}:null}});
+      if(action==='replace') return (await db.replaceTextInNovel(novelId,input.from,input.to)).modifiedChaptersCount;
+      if(action==='review') {
+        let plan;
+        await sync.inspectNovelSync(supabase,userId,novelId,'P0',{compareBodies:true,onReview:value=>{plan=value}});
+        return plan;
+      }
+      if(action==='resolve') return sync.resyncNovel(novelId,{supabase,userId,resolution:input});
       if (action === 'seed') {
         const item = { id: novelId, title: 'P0 novel', isHidden: Boolean(input.hidden), updatedAt: input.meta ?? 2000,
           chapterCount: input.chapters.length };
@@ -290,7 +301,7 @@ async function device(name, mobile) {
   };
 }
 
-async function scenario(name, run, b = {}) {
+async function scenario(name, run, b = {}, desktopChapters = chapters) {
   if (process.env.NOVEL_P0_FILTER && !new RegExp(process.env.NOVEL_P0_FILTER).test(name)) return;
   reset();
   let desktop, phone;
@@ -298,7 +309,7 @@ async function scenario(name, run, b = {}) {
     desktop = await device('A', false);
     phone = await device('B', true);
     await Promise.all([
-      desktop.call('seed', { chapters, point: 2000 }),
+      desktop.call('seed', { chapters:desktopChapters, point: 2000 }),
       phone.call('seed', { chapters: chapters.slice(0, 2130), ...b }),
     ]);
     await run(desktop, phone);
@@ -315,6 +326,160 @@ async function scenario(name, run, b = {}) {
 
 try {
   browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
+  await scenario('two tabs: stale bulk edit cannot overwrite a second tab',async (_,b)=>{
+    const base=storeVersion(chapters);
+    await b.call('seed',{base,chapters});
+    const tab=await b.page.context().newPage();
+    await tab.goto(origin+'/fixture');
+    const stale=await tab.evaluate(async id=>(await import('/src/lib/db.js')).getChapters(id),novelId);
+    await b.call('edit',{chapter:{...chapters[0],content:'Changed in tab one'}});
+    const error=await tab.evaluate(async original=>{
+      const db=await import('/src/lib/db.js');
+      try {
+        await db.saveChaptersBulk(original.map(c=>({...c,content:'Stale replacement'})),
+          {expectedChapters:new Map(original.map(c=>[c.id,c]))});
+      } catch (err) { return err.message; }
+    },stale);
+    assert.match(error,/đã thay đổi/);
+    const saved=await b.call('local');
+    assert.equal(saved.chapters[0].content,'Changed in tab one');
+    assert.deepEqual(saved.chapters.slice(1),chapters.slice(1));
+    assert.ok(saved.dirty);
+    assert.equal(saved.base,base);
+  },{chapters});
+  await scenario('manual and auto lock while another upload is in flight',async (_,b)=>{
+    const base=storeVersion(chapters);
+    await b.call('seed',{base,chapters});
+    await b.call('edit',{chapter:{...chapters[0],content:'My edit'}});
+    let locked, auto, pending;
+    onStaged=async()=>{
+      locked=await b.call('manual');
+      auto=await b.call('auto');
+      pending=await b.call('local');
+    };
+    const result=await b.call('manual');
+    assert.equal(locked.locked,true);
+    assert.equal(auto.reason,'locked');
+    assert.equal(pending.base,base);
+    assert.ok(pending.dirty);
+    assert.equal(result.success,true,result.error);
+    assert.equal(trace.filter(t=>t[1]==='metadata write').length,1);
+    const saved=await b.call('local');
+    assert.equal(saved.base,row.content_path);
+    assert.equal(saved.dirty,null);
+    assert.deepEqual(saved.chapters,readCloud());
+  },{chapters});
+  for (const first of ['A','B']) {
+    await scenario('4495: 163 differences, one conflict, first publisher '+first, async (a,b) => {
+      const original = Array.from({length:4495}, (_,order) => ({
+        ...chapters[0], order, id:'x'+order, title:'Chương '+(order+1), content:'Gốc '+order,
+      }));
+      const base = storeVersion(original);
+      const [left,right] = first==='A' ? [a,b] : [b,a];
+      const edit = (c,side) => ({...c, content:side+' '+c.order});
+      const x = original.map(c => c.order<=81 ? edit(c,first) : c);
+      const y = original.map(c => c.order>=81 && c.order<163 ? edit(c,first==='A'?'B':'A') : c);
+      const expected = x.map((c,i) => i>=81 ? y[i] : c);
+      assert.equal(x.filter((c,i)=>c.content!==y[i].content).length,163);
+      await Promise.all([left.call('seed',{chapters:x,base,dirty:'chapter_edit'}),
+        right.call('seed',{chapters:y,base,dirty:'chapter_edit'})]);
+      assert.equal((await left.call('merge')).success,true);
+      assert.equal((await right.call('merge')).success,false);
+      const pending = await right.call('local');
+      assert.ok(pending.dirty);
+      assert.equal(pending.base,base);
+      assert.deepEqual(pending.chapters,y);
+      const plan = await right.call('review');
+      assert.deepEqual(plan.rows.map(r=>r.id),['x81']);
+      plan.rows[0].side='local';
+      const result=await right.call('resolve',plan);
+      assert.equal(result.success,true,result.error);
+      assert.equal((await left.call('merge')).success,true);
+      assert.deepEqual(readCloud(),expected);
+      for(const device of [left,right]) {
+        await device.reload();
+        const saved=await device.call('local');
+        assert.deepEqual(saved.chapters,expected);
+        assert.equal(saved.base,row.content_path);
+        assert.equal(saved.dirty,null);
+      }
+      console.log('4495 checked per device and Cloud, first '+first,createHash('sha256').update(JSON.stringify(expected)).digest('hex'));
+    }, {chapters:[]}, []);
+  }
+  await scenario('verified deletion versus a reordered surviving chapter',async (_,b)=>{
+    const base=storeVersion(chapters);
+    await b.call('seed',{base,chapters});
+    await b.call('delete',{id:chapters[0].id});
+    const remote=chapters.map((c,i)=>i<2?{...c,order:1-i}:c);
+    const published=storeVersion(remote);
+    const before=await b.call('local');
+    const result=await b.call('merge');
+    assert.equal(result.success,false);
+    assert.match(result.error,/Xung đột/);
+    assert.deepEqual(await b.call('local'),before);
+    assert.equal(row.content_path,published);
+  },{chapters});
+  await scenario('verified reorder on Cloud and local title survive together', async (_,b)=>{
+    const base=storeVersion(chapters);
+    const remote=chapters.map((c,i)=>i<2?{...c,order:1-i}:c);
+    storeVersion(remote);
+    await b.call('seed',{base,chapters,dirty:'chapter_edit'});
+    await b.call('edit',{chapter:{...chapters[0],title:'Local title'}});
+    const result=await b.call('merge');
+    assert.equal(result.success,true,result.error);
+    assert.equal(readCloud()[0].id,chapters[1].id);
+    assert.equal(readCloud()[1].title,'Local title');
+    assert.equal((await b.call('local')).dirty,null);
+  },{chapters});
+  for(const fault of ['logout','switch','logout during RPC','RPC edit','download edit','upload bulk','timeout','IDB failure']) {
+    await scenario('guard: '+fault,async (_,b)=>{
+      const base=storeVersion(chapters);
+      await b.call('seed',{base,chapters});
+      await b.call('edit',{chapter:{...chapters[0],content:'New local'}});
+      const edit=()=>b.call('edit',{chapter:{...chapters[0],content:'Latest local'}});
+      if (fault==='logout'||fault==='switch') onStaged=()=>b.page.evaluate(id=>{window.actor=id},fault==='logout'?null:'other');
+      if (fault==='logout during RPC') beforePublish=()=>b.page.evaluate(()=>{window.actor=null});
+      if (fault==='RPC edit') beforePublish=edit;
+      if (fault==='download edit') onDownload=async()=>{onDownload=null;await edit()};
+      if (fault==='upload bulk') onStaged=async()=>{
+        await b.call('replace',{from:'Original text',to:'First'});
+        await b.call('replace',{from:'First',to:'Second'});
+      };
+      if (fault==='timeout') beforePublish=()=>{loseReply=true};
+      if (fault==='IDB failure') onStaged=()=>b.page.evaluate(()=>{
+        const put=IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put=function(...args){
+          if(this.name==='chapters'){this.transaction.abort();throw new Error('injected IDB failure')}
+          return put.apply(this,args);
+        };
+      });
+      const result=await b.call('merge');
+      assert.equal(result.success,false,JSON.stringify(result));
+      const saved=await b.call('local');
+      assert.ok(saved.dirty);
+      assert.equal(saved.base,base);
+      assert.equal(saved.chapters[0].content,fault.endsWith('edit')?'Latest local':'New local');
+      if (fault==='upload bulk') assert.equal(saved.chapters[1].content,'Second 2');
+      if (['RPC edit','timeout','IDB failure','logout during RPC'].includes(fault)) {
+        assert.notEqual(row.content_path,base);
+        assert.equal(readCloud()[0].content,'New local');
+      } else assert.equal(row.content_path,base);
+      onStaged=beforePublish=null;
+      await b.reload();
+      const retry=await b.call('merge');
+      if (fault==='RPC edit') {
+        assert.match(result.error,/Cloud đã nhận/);
+        assert.equal(retry.success,false);
+        assert.ok((await b.call('local')).dirty);
+      } else {
+        assert.equal(retry.success,true,retry.error);
+        const after=await b.call('local');
+        assert.equal(after.dirty,null);
+        assert.equal(after.base,row.content_path);
+        assert.deepEqual(after.chapters,readCloud());
+      }
+    },{chapters});
+  }
   for (const action of ['auto', 'manual']) {
     await scenario(`${action}: dirty subset with current ledger`, async (a, b) => {
       const result = await b.call(action);

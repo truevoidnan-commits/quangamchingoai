@@ -1,5 +1,6 @@
 import { formatChapterTitle } from '../lib/chapterHeader';
-import { useState } from 'react';
+import { changedWords } from '../lib/sync/chapterDiff.js';
+import { useMemo, useState } from 'react';
 import { downloadOrShareBackupFile } from '../lib/backup/backupEngine.js';
 import { resyncNovel, inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
 import { previewNovelRecovery } from '../lib/sync/novelSyncDiagnostics.js';
@@ -138,10 +139,37 @@ function ComparisonPreview({ comparison }) {
 }
 
 function ComparedText({ text, other }) {
-  let start = 0, end = text.length, tail = other.length;
-  while (start < end && start < tail && text[start] === other[start]) start++;
-  while (end > start && tail > start && text[end - 1] === other[tail - 1]) { end--; tail--; }
-  return <>{text.slice(0, start)}<mark>{text.slice(start, end)}</mark>{text.slice(end)}</>;
+  const runs = useMemo(() => changedWords(text, other), [text, other]);
+  return runs.map(({ value, changed, removed }, i) => changed
+    ? <span key={i}>{removed && <del>{removed}</del>}{value && <mark>{value}</mark>}</span>
+    : value);
+}
+
+const versions = { local:'Máy này', base:'Bản gốc', cloud:'Cloud' };
+function ChapterChoice({ row, initial, choose }) {
+  const [expanded, setExpanded] = useState(initial);
+  return (
+    <details open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
+      <summary>{formatChapterTitle(row.local.title)} <span>{versions[row.side] || 'Chưa chọn'}</span></summary>
+      {expanded && <div className={styles.versions}>
+        {Object.entries(versions).map(([side, name]) => {
+          const chapter = row[side];
+          const reference = side === 'base' ? row.local : row.base;
+          return <article key={side} data-selected={row.side === side}>
+            {side === 'base' ? <strong>Bản gốc đã xác minh</strong> :
+              <label><input type="radio" name={'version-'+row.id} checked={row.side === side}
+                onChange={() => choose(side)} /> Giữ bản {name}</label>}
+            <small>Thứ tự {chapter.order} · {chapter.isExtra ? chapter.extraLabel || 'Phiên ngoại' : 'Chính văn'}</small>
+            <div tabIndex={0} aria-label={name}>
+              <b>{side === 'base' ? chapter.title : <ComparedText text={chapter.title} other={reference.title} />}</b>
+              {'\n\n'}{side === 'base' ? chapter.content :
+                <ComparedText text={chapter.content} other={reference.content} />}
+            </div>
+          </article>;
+        })}
+      </div>}
+    </details>
+  );
 }
 
 export default function NovelSyncDiagnostic({ client, userId, novelId, title, report: previousReport }) {
@@ -261,7 +289,7 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
                 : 'Giữ nguyên nội dung local và bản Cloud đang công bố.'}</dd></div>
           </dl>
           {active.issue && <p role="status">{label(active.issue)}</p>}
-          {active.chapters.length > 0 && <details open={active.chapters.length <= 16}>
+          {active.chapters.length > 0 && <details open={!current && active.chapters.length <= 16}>
             <summary>Chi tiết xung đột ({active.chapters.length})</summary>
             <ol className={styles.novelDiagnosticChapters}>
             {active.chapters.map(chapter => (
@@ -276,33 +304,22 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
             ))}
             </ol>
           </details>}
-          {current && <section aria-label="Xử lý xung đột từng chương">
-            <h4>Chọn bản cho từng chương xung đột</h4>
-            <p>Vùng tô màu trải từ khác biệt đầu đến cuối. Lựa chọn áp dụng cho cả chương. Nếu cần giữ câu từ cả hai bên, hãy lưu bản sao trước khi sửa.</p>
-            {current.rows.map(row => (
-              <details key={row.id} open={current.rows.length === 1 || undefined}>
-                <summary>{row.local.title} · {row.side === 'cloud' ? 'Cloud' : row.side === 'local' ? 'Máy này' : 'Chưa chọn'}</summary>
-                <div className={styles.novelDiagnosticGrid}>
-                  {['local','cloud'].map(side => (
-                    <div key={side} style={{ minWidth: 0 }}>
-                      <label><input type="radio" checked={row.side === side}
-                        onChange={() => setReview({ ...current, rows: current.rows.map(r => r.id === row.id ? { ...r, side } : r) })} />
-                        {side === 'local' ? 'Giữ bản máy này' : 'Giữ bản Cloud'}</label>
-                      <p>{row[side].title}</p>
-                      <div tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '18rem', overflow: 'auto' }}>
-                        <ComparedText text={row[side].content} other={row[side === 'local' ? 'cloud' : 'local'].content} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <details><summary>Xem bản gốc</summary>
-                  <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.base.title}{'\n'}{row.base.content}</p>
-                </details>
-              </details>
+          {current && <section className={styles.review} aria-label="Xử lý xung đột từng chương">
+            <h4>Đối chiếu từng chương</h4>
+            <p>Chữ gạch ngang là phần đã bỏ, chữ tô vàng là phần mới so với bản gốc. Mỗi lựa chọn giữ toàn bộ chương, kể cả tiêu đề và thứ tự.</p>
+            {current.rows.map((row, index) => (
+              <ChapterChoice key={row.id} row={row} initial={index === 0}
+                choose={side => setReview({ ...current, rows: current.rows.map(r => r.id === row.id ? { ...r, side } : r) })} />
             ))}
-            <button type="button" className={styles.btnLogAction} onClick={backupConflict}>Lưu bản sao các chương xung đột</button>
-            <button type="button" className={styles.btnLogAction} onClick={resolveEdits}
-              disabled={!backedUp || !current.rows.every(r => r.side)}>Áp dụng lựa chọn và đồng bộ truyện</button>
+            <footer>
+              <span>Đã chọn {current.rows.filter(r=>r.side).length}/{current.rows.length}</span>
+              <button type="button" className={styles.btnLogAction} onClick={backupConflict}>
+                {backedUp ? 'Tải lại bản sao' : 'Lưu bản sao các chương xung đột'}
+              </button>
+              <button type="button" className={styles.btnLogAction} onClick={resolveEdits}
+                disabled={!backedUp || !current.rows.every(r => r.side)}>Áp dụng lựa chọn và đồng bộ truyện</button>
+            </footer>
+            <p>{backedUp ? 'Kiểm tra tệp JSON đã lưu trước khi xác nhận.' : 'Cần lưu bản sao và chọn đủ các chương trước khi áp dụng.'}</p>
           </section>}
           {active.comparison && <>
             <details open={Boolean(archive) || undefined}>

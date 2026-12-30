@@ -35,3 +35,21 @@ test('all choices are explicit and bound to exact snapshots, account and novel',
   assert.throws(()=>check(plan,a,base));
   for(const reason of ['unknown','delete','identity']) assert.throws(()=>check(plan,a,b,reason));
 });
+
+test('equal line counts do not authorize a swap or rotating paragraphs',()=>{
+  for(const content of ['Giữa\n\nMở\n\nKết','Giữa\n\nKhác\n\nKết']){
+    assert.equal(combineText(base,{...a,content},b),null);
+    assert.equal(combineText(base,b,{...a,content}),null);
+  }
+});
+
+test('separate highlights leave unchanged text and punctuation intact',async()=>{
+  const {changedWords}=await import('../src/lib/sync/chapterDiff.js');
+  const text='Sương xanh.\n\nỞ giữa không đổi.\n\nGặp lúc canh ba.';
+  const runs=changedWords(text,text.replace('xanh','trắng').replace('canh ba','bình minh'));
+  assert.equal(runs.map(r=>r.value).join(''),text);
+  assert.deepEqual(runs.filter(r=>r.changed).map(r=>r.value),['xanh','canh ba']);
+  assert.deepEqual(runs.filter(r=>r.changed).map(r=>r.removed),['trắng','bình minh']);
+  assert.equal(changedWords('A C','A B C').map(r=>r.removed).join(''),'B ');
+  assert.equal(changedWords('A B C','A C').map(r=>r.value).join(''),'A B C');
+});
