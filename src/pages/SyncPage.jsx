@@ -694,8 +694,16 @@ export default function SyncPage() {
                   <div className={styles.resultName}>Tiến độ đã tải về</div>
                 </div>
                 <div className={styles.resultStat}>
+                  <div className={styles.resultValue}>{syncResult.conflictsDetected ?? syncResult.conflicts ?? 0}</div>
+                  <div className={styles.resultName}>Truyện có xung đột</div>
+                </div>
+                <div className={styles.resultStat}>
+                  <div className={styles.resultValue}>{syncResult.conflictsUnresolved ?? 0}</div>
+                  <div className={styles.resultName}>Truyện chưa giải quyết</div>
+                </div>
+                <div className={styles.resultStat}>
                   <div className={styles.resultValue}>{syncResult.conflicts || 0}</div>
-                  <div className={styles.resultName}>Xung đột đã giải quyết</div>
+                  <div className={styles.resultName}>Truyện đã giải quyết xung đột</div>
                 </div>
                 <div className={styles.resultStat}>
                   <div className={styles.resultValue} style={{ color: syncResult.errors?.length ? '#f87171' : '#34d399' }}>
@@ -1090,11 +1098,6 @@ export default function SyncPage() {
       {novelConflictData && (() => {
         const localCount = novelConflictData.localChapterCount ?? 0;
         const cloudCount = novelConflictData.cloudChapterCount ?? 0;
-        const cloudHasMore = cloudCount > localCount;
-        const localHasMore = localCount > cloudCount;
-        const diffCloud = cloudCount - localCount;
-        const diffLocal = localCount - cloudCount;
-
         return (
           <div className={styles.modalBackdrop}>
             <div className={styles.modalContent} style={{ maxWidth: '520px' }}>
@@ -1115,12 +1118,11 @@ export default function SyncPage() {
                   • Sửa đổi trên Cloud: {formatTime(novelConflictData.cloudUpdatedAt)}
                 </div>
                 <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '8px', color: '#cbd5e1', fontSize: '0.82rem', lineHeight: 1.5 }}>
-                  Gộp sẽ giữ mọi chương từ cả hai bên, không mất chương nào, tiến độ đọc không bị ảnh hưởng.
+                  Ứng dụng sẽ thử gộp các chỉnh sửa độc lập. Nếu còn xung đột, mở “Xem chi tiết đồng bộ” trong kết quả để đối chiếu từng chương.
                 </div>
               </div>
 
               <div className={styles.modalActions}>
-                {/* 1. Nút Gộp khuyên dùng nổi bật nhất */}
                 <button
                   className={styles.btnPrimary}
                   style={{
@@ -1139,48 +1141,15 @@ export default function SyncPage() {
                   }}
                   onClick={() => handleResolveNovelConflict('merge')}
                 >
-                  <Icon name="sparkle" size={18} /> Gộp cả hai (Khuyên dùng)
+                  <Icon name="sparkle" size={18} /> Thử gộp chỉnh sửa
                 </button>
 
-                {/* 2. Giữ bản máy này */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                  <button
-                    className={styles.btnSecondary}
-                    style={{ fontSize: '0.85rem', padding: '8px 12px' }}
-                    onClick={() => handleResolveNovelConflict('local')}
-                  >
-                    Giữ bản máy này (Đẩy đè lên Cloud)
-                  </button>
-                  {cloudHasMore && (
-                    <span style={{ color: '#ef4444', fontSize: '0.78rem', paddingLeft: '4px' }}>
-                      <Icon name="alert-triangle" size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />Cloud có nhiều hơn {diffCloud} chương, chọn mục này sẽ làm Cloud mất chúng!
-                    </span>
-                  )}
-                </div>
-
-                {/* 3. Lấy bản Cloud */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                  <button
-                    className={styles.btnSecondary}
-                    style={{ fontSize: '0.85rem', padding: '8px 12px' }}
-                    onClick={() => handleResolveNovelConflict('cloud')}
-                  >
-                    Lấy bản Cloud (Tải đè về máy)
-                  </button>
-                  {localHasMore && (
-                    <span style={{ color: '#ef4444', fontSize: '0.78rem', paddingLeft: '4px' }}>
-                      <Icon name="alert-triangle" size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />Máy này có nhiều hơn {diffLocal} chương, chọn mục này sẽ làm máy này mất chúng!
-                    </span>
-                  )}
-                </div>
-
-                {/* 4. Bỏ qua */}
                 <button
                   className={styles.btnSecondary}
                   style={{ opacity: 0.65, fontSize: '0.82rem', padding: '6px 12px', marginTop: '2px' }}
                   onClick={() => handleResolveNovelConflict('skip')}
                 >
-                  Bỏ qua truyện này (Không đổi gì)
+                  Để sau và xem chi tiết
                 </button>
               </div>
             </div>
