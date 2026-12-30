@@ -1,11 +1,13 @@
+import { formatChapterTitle, formatManualTitle } from '../lib/chapterHeader';
+import ChapterPreview from '../components/ChapterPreview';
 import Icon, { IconPen, IconUpload, IconFile } from '../components/ui/Icon';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { nanoid } from '../lib/nanoid';
 import { getNovel, getChapter, saveChapter, getChapters, saveChaptersBulk, saveNovel } from '../lib/db';
 import { updateLibraryItem, getLibrary } from '../lib/storage';
-import { normalizeVietnamese, formatChapterContent } from '../lib/textFixer';
-import { parseNovelFile, parseTxtFile, analyzeChapterSequence } from '../lib/chapterParser';
+import { normalizeVietnamese } from '../lib/textFixer';
+import { parseNovelFile, parseTxtFile, isExtraChapter } from '../lib/chapterParser';
 import WordCounter from '../components/ui/WordCounter';
 import Footer from '../components/layout/Footer';
 import TextBackdrop from '../components/layout/TextBackdrop';
@@ -49,25 +51,22 @@ export default function AddChapterPage() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [order, setOrder] = useState('');
+  const manualType = useRef(false);
   const [isExtra, setIsExtra] = useState(false);
   const [extraLabel, setExtraLabel] = useState('');
   const [savingSingle, setSavingSingle] = useState(false);
-  const [autoFix, setAutoFix] = useState(true);
+  const [autoFix, setAutoFix] = useState(false);
 
   // Quick single file input ref for manual mode
   const singleFileRef = useRef(null);
 
   // ---- File Batch Import State ----
-  const [, setBatchFiles] = useState([]);
   const [parsedChapters, setParsedChapters] = useState([]);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState('');
   const [savingBatch, setSavingBatch] = useState(false);
   const [startOrderMode, setStartOrderMode] = useState('end'); // 'end' | 'custom'
   const [customStartOrder, setCustomStartOrder] = useState('');
-  const [previewFilter, setPreviewFilter] = useState('');
-  const [expandedChapterIdx, setExpandedChapterIdx] = useState(null);
-  const [showAllAnomalies, setShowAllAnomalies] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const batchFileInputRef = useRef(null);
@@ -104,32 +103,33 @@ export default function AddChapterPage() {
     })();
   }, [chapterId, isEdit]);
 
+  // Batch imports have no book-description field. Retain pre-chapter text.
+  function forAppend(result) {
+    const chapters = result.chapters;
+    if (chapters.length && result.prelude) {
+      const first = chapters[0];
+      first.content = [result.prelude, first.content].filter(Boolean).join('\n\n');
+      first.warnings = [...(first.warnings || []), { category:'uncertain', message:'Đã giữ phần mở đầu ở đầu chương này' }];
+    }
+    return chapters;
+  }
+
   // ---- Single Mode Handlers ----
   const handleQuickSingleFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     try {
-      if (file.name.endsWith('.txt')) {
-        const text = await file.text();
-        const parsed = parseTxtFile(text, file.name);
-        if (parsed.chapters && parsed.chapters.length > 0) {
-          const firstCh = parsed.chapters[0];
-          setTitle(firstCh.title || file.name.replace(/\.[^/.]+$/, ''));
-          setContent(firstCh.content || '');
-          if (firstCh.isExtra) setIsExtra(true);
-        } else {
-          setTitle(file.name.replace(/\.[^/.]+$/, ''));
-          setContent(autoFix ? normalizeVietnamese(text) : text);
-        }
-      } else if (file.name.endsWith('.epub')) {
-        const parsed = await parseNovelFile(file);
-        if (parsed.chapters && parsed.chapters.length > 0) {
-          const firstCh = parsed.chapters[0];
-          setTitle(firstCh.title || file.name.replace(/\.[^/.]+$/, ''));
-          setContent(firstCh.content || '');
-          if (firstCh.isExtra) setIsExtra(true);
-        }
+      const result = await parseNovelFile(file);
+      const chapters = forAppend(result);
+      if (chapters.length > 1) {
+        if (isEdit) throw new Error('Tệp có nhiều chương. Hãy dùng chế độ thêm từ tệp để xem đầy đủ.');
+        setParsedChapters(chapters);
+        setMode('file');
+      } else if (chapters.length) {
+        setTitle(chapters[0].title);
+        setContent(chapters[0].content);
+        if (!manualType.current) setIsExtra(chapters[0].isExtra);
       }
     } catch (err) {
       alert('Không thể đọc file: ' + err.message);
@@ -159,7 +159,7 @@ export default function AddChapterPage() {
       const chapter = {
         id: isEdit ? chapterId : nanoid(),
         novelId,
-        title: title.trim(),
+        title: isEdit ? title : formatManualTitle(title.trim(), isExtra),
         content: processedContent,
         order: newOrder,
         isExtra,
@@ -203,67 +203,25 @@ export default function AddChapterPage() {
     setParsing(true);
     setParseError('');
     setParsedChapters([]);
-    setBatchFiles(Array.from(files));
 
     try {
-      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-      const sortedFiles = Array.from(files).sort((a, b) => collator.compare(a.name, b.name));
-
-      let allChapters = [];
-
-      if (sortedFiles.length === 1) {
-        // Single file upload (.txt or .epub)
-        const file = sortedFiles[0];
-        const res = await parseNovelFile(file);
-        if (res.chapters && res.chapters.length > 0) {
-          allChapters = res.chapters;
-        } else {
-          throw new Error('Không tìm thấy chương nào trong file. Hãy kiểm tra định dạng.');
-        }
-      } else {
-        // Multiple files upload (.txt files)
-        for (const file of sortedFiles) {
-          if (file.name.endsWith('.txt')) {
-            const text = await file.text();
-            const res = parseTxtFile(text, file.name);
-            if (res.chapters && res.chapters.length > 1) {
-              allChapters.push(...res.chapters);
-            } else {
-              const cleanTitle = file.name.replace(/\.[^/.]+$/, '').trim();
-              const chContent = res.chapters?.[0]?.content || formatChapterContent(text);
-              const isExtraCh = /(?:ngoại\s*truyện|phiên\s*ngoại|extra)/i.test(cleanTitle);
-              allChapters.push({
-                title: cleanTitle,
-                content: chContent,
-                isExtra: isExtraCh,
-              });
-            }
-          } else if (file.name.endsWith('.epub')) {
-            const res = await parseNovelFile(file);
-            if (res.chapters && res.chapters.length > 0) {
-              allChapters.push(...res.chapters);
-            }
-          }
-        }
+      const allChapters = [];
+      for (const file of files) {
+        const parsed = await parseNovelFile(file);
+        for (const chapter of forAppend(parsed)) allChapters.push(chapter);
       }
 
       if (allChapters.length === 0) {
         setParseError('Không tìm thấy nội dung chương hợp lệ từ các file đã chọn.');
       } else {
-        // Auto-fix Vietnamese if enabled
-        const finalizedChapters = allChapters.map(ch => ({
-          ...ch,
-          title: autoFix ? normalizeVietnamese(ch.title) : ch.title,
-          content: autoFix ? normalizeVietnamese(ch.content) : ch.content,
-        }));
-        setParsedChapters(finalizedChapters);
+        setParsedChapters(allChapters);
       }
     } catch (err) {
       setParseError(err.message || 'Lỗi khi đọc file.');
     } finally {
       setParsing(false);
     }
-  }, [autoFix]);
+  }, []);
 
   const handleBatchFileChange = (e) => {
     processUploadedFiles(e.target.files);
@@ -307,8 +265,8 @@ export default function AddChapterPage() {
       const chaptersToSave = parsedChapters.map((ch, idx) => ({
         id: nanoid(),
         novelId,
-        title: ch.title.trim(),
-        content: ch.content,
+        title: formatChapterTitle(ch.title.trim()),
+        content: autoFix ? normalizeVietnamese(ch.content) : ch.content,
         order: nextOrder + idx,
         isExtra: Boolean(ch.isExtra),
         extraLabel: ch.isExtra ? (ch.extraLabel || 'Ngoại truyện') : '',
@@ -343,16 +301,6 @@ export default function AddChapterPage() {
       setSavingBatch(false);
     }
   };
-
-  // Sequence check for parsed batch chapters (also checks gap vs existing DB chapters)
-  const sequenceAnalysis = analyzeChapterSequence(parsedChapters, existingChapters);
-
-  // Filtered preview chapters
-  const filteredChapters = parsedChapters.filter((ch, i) => {
-    if (!previewFilter.trim()) return true;
-    const q = previewFilter.toLowerCase();
-    return ch.title.toLowerCase().includes(q) || String(i + 1).includes(q);
-  });
 
   const nextDefaultOrder = existingChapters.length > 0
     ? Math.max(...existingChapters.map(c => typeof c.order === 'number' ? c.order : 0)) + 1
@@ -433,7 +381,10 @@ export default function AddChapterPage() {
                 id="ch-title"
                 type="text"
                 value={title}
-                onChange={e => setTitle(e.target.value)}
+                onChange={e => {
+                  setTitle(e.target.value);
+                  if (!isEdit && !manualType.current) setIsExtra(isExtraChapter(e.target.value));
+                }}
                 placeholder="Vd: Chương 1: Khởi đầu..."
                 className={styles.input}
                 autoFocus={!isEdit}
@@ -463,7 +414,7 @@ export default function AddChapterPage() {
                   <input
                     type="checkbox"
                     checked={isExtra}
-                    onChange={e => setIsExtra(e.target.checked)}
+                    onChange={e => { manualType.current = true; setIsExtra(e.target.checked); }}
                     id="ch-is-extra"
                     className={styles.checkbox}
                   />
@@ -498,6 +449,11 @@ export default function AddChapterPage() {
             {/* Content */}
             <div className={styles.field}>
               <label className={styles.label} htmlFor="ch-content">Nội dung chương</label>
+              {!isEdit && content.trim() && <button type="button" className="btn-ghost" onClick={() => {
+                const result = parseTxtFile(content);
+                setParsedChapters(forAppend(result));
+                setMode('file');
+              }}>Tách chương từ văn bản</button>}
               <WordCounter value={content} onChange={setContent} />
               <textarea
                 id="ch-content"
@@ -669,147 +625,8 @@ export default function AddChapterPage() {
 
             {/* Parsed Result Display */}
             {parsedChapters.length > 0 && (
-              <div className={styles.parseResult}>
-                {/* Result Header */}
-                <div className={styles.parseResultHeader}>
-                  <div className={styles.parseResultSummary}>
-                    <span className={styles.parseSuccessBadge}>
-                      Đã tách được <strong>{parsedChapters.length}</strong> chương
-                    </span>
-                    {parsedChapters.filter(c => c.isExtra).length > 0 && (
-                      <span className="badge badge-extra">
-                        {parsedChapters.filter(c => c.isExtra).length} ngoại truyện
-                      </span>
-                    )}
-                    <span className={styles.wordCountTotal}>
-                      ~{parsedChapters.reduce((acc, c) => acc + (c.content?.length || 0), 0).toLocaleString()} ký tự
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`btn-ghost ${styles.clearBtn}`}
-                    onClick={() => {
-                      setParsedChapters([]);
-                      setBatchFiles([]);
-                    }}
-                  >
-                    Xóa danh sách tải lên
-                  </button>
-                </div>
-
-                {/* Chapter Sequence Check Warnings */}
-                {sequenceAnalysis.anomalies.length > 0 ? (
-                  <div className={styles.anomalyWarningBox}>
-                    <div className={styles.anomalyHeader}>
-                      <span className={styles.anomalyIcon}><Icon name="alert-triangle" size={14} /></span>
-                      <strong>PHÁT HIỆN {sequenceAnalysis.anomalies.length} VỊ TRÍ NHẢY SỐ CHƯƠNG BẤT THƯỜNG:</strong>
-                    </div>
-                    <p className={styles.anomalyDesc}>
-                      Thứ tự số chương trong file không tăng đều đặn (+1). Vui lòng kiểm tra lại trước khi lưu:
-                    </p>
-                    <div className={styles.anomalyList}>
-                      {sequenceAnalysis.anomalies.slice(0, showAllAnomalies ? sequenceAnalysis.anomalies.length : 4).map((a, idx) => (
-                        <div key={idx} className={styles.anomalyItem}>
-                          <span className={styles.anomalyBadge}>Vị trí #{a.index}</span>
-                          <span className={styles.anomalyMsg}>{a.message}</span>
-                        </div>
-                      ))}
-                      {sequenceAnalysis.anomalies.length > 4 && (
-                        <button
-                          type="button"
-                          className={styles.toggleAnomalyBtn}
-                          onClick={() => setShowAllAnomalies(!showAllAnomalies)}
-                        >
-                          {showAllAnomalies ? '▲ Thu gọn cảnh báo' : `▼ Xem toàn bộ ${sequenceAnalysis.anomalies.length} cảnh báo nhảy số...`}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className={styles.perfectSequenceBox}>
-                    <span><strong>Thứ tự số chương liền mạch 100%</strong>: Các chương tăng tiến liên tục (+1){existingChapters.length > 0 ? ', kể cả tại điểm nối với truyện đang có' : ''} — không có nhảy số hay thiếu chương.</span>
-                  </div>
-                )}
-
-                {/* Chapter Preview & Filter Bar */}
-                <div className={styles.previewToolbar}>
-                  <span className={styles.previewToolbarTitle}>Danh sách chương chuẩn bị thêm:</span>
-                  <input
-                    type="text"
-                    value={previewFilter}
-                    onChange={e => setPreviewFilter(e.target.value)}
-                    placeholder="Lọc theo tên hoặc số..."
-                    className={styles.filterInput}
-                  />
-                </div>
-
-                {/* Chapters List */}
-                <div className={styles.chapterPreviewList}>
-                  {filteredChapters.length === 0 ? (
-                    <div className={styles.emptyFilter}>Không tìm thấy chương khớp với từ khóa lọc.</div>
-                  ) : (
-                    filteredChapters.slice(0, 100).map((ch, idx) => {
-                      const actualOrder = (startOrderMode === 'custom' && customStartOrder !== '' ? parseInt(customStartOrder, 10) : nextDefaultOrder) + idx;
-                      const isExpanded = expandedChapterIdx === idx;
-
-                      return (
-                        <div key={idx} className={styles.chapterPreviewItem}>
-                          <div className={styles.chapterItemMain}>
-                            <span className={styles.chapterOrderBadge}>#{actualOrder}</span>
-                            <div className={styles.chapterTitleWrap}>
-                              <span className={styles.chapterPreviewTitle}>
-                                {ch.title}
-                              </span>
-                              {ch.isExtra && (
-                                <span className="badge badge-extra" style={{ fontSize: 10 }}>Ngoại truyện</span>
-                              )}
-                              <span className={styles.chapterWords}>
-                                ~{ch.content ? Math.round(ch.content.split(/\s+/).length) : 0} chữ
-                              </span>
-                            </div>
-
-                            <div className={styles.itemActions}>
-                              <button
-                                type="button"
-                                className={styles.snippetBtn}
-                                onClick={() => setExpandedChapterIdx(isExpanded ? null : idx)}
-                                title="Xem trước nội dung"
-                              >
-                                {isExpanded ? '▲ Đóng' : 'Xem'}
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.deleteItemBtn}
-                                onClick={() => handleRemoveParsedChapter(idx)}
-                                title="Bỏ chương này"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Expanded Content Snippet */}
-                          {isExpanded && (
-                            <div className={styles.contentSnippetBox}>
-                              <pre className={styles.contentSnippetText}>
-                                {ch.content?.slice(0, 400)}
-                                {ch.content?.length > 400 ? '...\n(và còn tiếp)' : ''}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-
-                  {filteredChapters.length > 100 && (
-                    <div className={styles.chapterPreviewMore}>
-                      ...và còn {filteredChapters.length - 100} chương nữa đã được tải sẵn sàng
-                    </div>
-                  )}
-                </div>
-              </div>
+              <ChapterPreview chapters={parsedChapters} existing={existingChapters}
+                remove={handleRemoveParsedChapter} clear={() => setParsedChapters([])}/>
             )}
 
             {/* Actions for Batch Mode */}

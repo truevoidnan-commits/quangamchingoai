@@ -1,3 +1,5 @@
+import { formatChapterTitle } from '../../lib/chapterHeader';
+import ChapterWindow from '../ChapterWindow';
 import { useEffect } from 'react';
 import styles from './TableOfContents.module.css';
 import BottomSheet from '../ui/BottomSheet';
@@ -28,14 +30,14 @@ export default function TableOfContents({ isOpen, onClose, chapters, currentChap
         {/* Main chapters */}
         {mainChapters.length > 0 && (
           <section>
-            {mainChapters.map(ch => (
+            <ChapterWindow items={mainChapters} key={String(isOpen)} focusId={currentChapterId}>{ch => (
               <ChapterItem
                 key={ch.id}
                 chapter={ch}
                 isActive={ch.id === currentChapterId}
                 onSelect={() => { onSelectChapter(ch); onClose(); }}
               />
-            ))}
+            )}</ChapterWindow>
           </section>
         )}
 
@@ -48,7 +50,7 @@ export default function TableOfContents({ isOpen, onClose, chapters, currentChap
               <div className={styles.sectionLine} />
             </div>
             <section>
-              {extraChapters.map(ch => (
+              <ChapterWindow items={extraChapters} key={String(isOpen)} focusId={currentChapterId}>{ch => (
                 <ChapterItem
                   key={ch.id}
                   chapter={ch}
@@ -56,7 +58,7 @@ export default function TableOfContents({ isOpen, onClose, chapters, currentChap
                   isExtra
                   onSelect={() => { onSelectChapter(ch); onClose(); }}
                 />
-              ))}
+              )}</ChapterWindow>
             </section>
           </>
         )}
@@ -78,7 +80,7 @@ function ChapterItem({ chapter, isActive, isExtra, onSelect }) {
       className={`${styles.item} ${isActive ? styles.active : ''} ${isExtra ? styles.extra : ''}`}
       onClick={onSelect}
     >
-      <span className={styles.itemTitle}>{chapter.title}</span>
+      <span className={styles.itemTitle}>{formatChapterTitle(chapter.title)}</span>
       {isActive && (
         <span className="badge badge-gold badge-reading-pulse" style={{ flexShrink: 0, marginLeft: 6 }}>
           ✦ Đang đọc

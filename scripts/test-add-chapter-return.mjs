@@ -157,23 +157,15 @@ async function seedTestData(page, novelId = 'test-novel-return') {
   }, novelId);
 }
 
-// Scroll to target paragraph and reveal topbar (mimicking natural user swipe to access bar)
+// Progress requires native reader intent. A scripted scrollTo only changes the viewport.
 async function scrollToParagraphAndRevealTopbar(page, paraId = 'para-15') {
-  const info = await page.evaluate((id) => {
-    const target = document.getElementById(id);
-    if (!target) return { found: false };
-    const rect = target.getBoundingClientRect();
-    const top = rect.top + window.scrollY;
-    window.scrollTo({ top: Math.max(0, top - 85), behavior: 'instant' });
-    return { found: true, rectTop: rect.top, top, scrollYAfter: window.scrollY };
-  }, paraId);
-  console.log('  [SCROLL EVAL]', info);
+  const delta = await page.locator('#'+paraId).evaluate(el=>el.getBoundingClientRect().top-85)
+  await page.mouse.move(150,300)
+  await page.mouse.wheel(0,delta)
   await page.waitForTimeout(400);
 
   // Ensure topbar is visible (if hidden, a slight upward nudge reveals it)
-  await page.evaluate(() => {
-    window.scrollBy({ top: -5, behavior: 'instant' });
-  });
+  await page.mouse.wheel(0,-5);
   await page.waitForSelector('div[class*="topBar"]:not([class*="topBarHidden"])', { timeout: 3000 });
   await page.waitForTimeout(400);
 }

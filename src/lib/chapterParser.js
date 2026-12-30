@@ -1,399 +1,341 @@
-/**
- * Chapter parser — Bộ phân tích và bóc tách chương thông minh cho file .txt và .epub
- * - Chuẩn hóa chính xác số lượng chương (loại bỏ hoàn toàn trang bìa/kết/thông tin thừa)
- * - Tự động triệt tiêu tiêu đề kép bị dính liền
- * - Chống nhận diện nhầm các câu văn thông thường trong truyện
- * - Tách bạch chuẩn xác từng đoạn văn (<p>), giữ layout thoáng đãng như ứng dụng đọc cao cấp
- */
+import { headerKey, tryMatchChapterHeader } from './chapterHeader.js'
+export { tryMatchChapterHeader, isExtraChapter, analyzeChapterSequence } from './chapterHeader.js'
+export { resizeCoverImage, makeCoverThumb } from './coverImage.js'
 
-import { normalizeVietnamese, formatChapterContent, capFirstLetters } from './textFixer.js';
-
-/**
- * Trích xuất số chương từ tiêu đề (dùng chung cho cả existing và parsed chapters)
- */
-function extractChapterNum(title) {
-  if (!title) return null;
-  const m = title.match(/(?:chương|chuong|chapter|chap|đệ|thu)\s+(\d+)/i) || title.match(/^(\d+)\b/);
-  if (!m) return null;
-  const n = parseInt(m[1], 10);
-  return isNaN(n) ? null : n;
+const key = s => headerKey(s).toLowerCase()
+const warning = (category, message) => ({category, message})
+const tocHeader = title => tryMatchChapterHeader(title,'toc') || {
+  title, name:title, isExtra:false, number:null, part:'', source:'toc'
 }
+const sameKind = (a,b) => a.isExtra===b.isExtra && a.part===b.part
+const nameKey = value => key(value).replace(/[“”]/g, '"').replace(/[.,!?:…]+$/u,'')
+const equivalent = (a,b) => sameKind(a,b) && a.number===b.number &&
+  (nameKey(a.name)===nameKey(b.name) || (a.number!=null && (!a.name || !b.name)))
 
-/**
- * Kiểm tra mạch số thứ tự chương: phát hiện nhảy số (+2, +3...), trùng số hoặc lùi số (-1, -2...)
- * @param {Array} chapters - Danh sách chương mới (từ file upload)
- * @param {Array} existingChapters - Danh sách chương đã có trong DB (tuỳ chọn, để kiểm tra ranh giới)
- */
-export function analyzeChapterSequence(chapters, existingChapters = []) {
-  if (!chapters || chapters.length === 0) return { anomalies: [], isPerfect: true };
-
-  const anomalies = [];
-  let prevNum = null;
-  let prevTitle = '';
-
-  // ── Bước 1: Kiểm tra nội bộ batch upload ──
-  for (let i = 0; i < chapters.length; i++) {
-    const ch = chapters[i];
-    if (ch.isExtra) continue;
-
-    const currentNum = extractChapterNum(ch.title);
-    if (currentNum === null) continue;
-
-    if (prevNum !== null) {
-      const diff = currentNum - prevNum;
-      if (diff !== 1) {
-        if (diff > 1) {
-          const missingCount = diff - 1;
-          const missingText = diff === 2 ? `Chương ${prevNum + 1}` : `Chương ${prevNum + 1} -> Chương ${currentNum - 1}`;
-          anomalies.push({
-            type: 'jump_forward',
-            fromNum: prevNum,
-            toNum: currentNum,
-            fromTitle: prevTitle,
-            toTitle: ch.title,
-            diff,
-            index: i + 1,
-            missingCount,
-            missingText,
-            message: `Chương ${prevNum} -> Chương ${currentNum} (Nhảy +${diff} số, nghi vấn thiếu ${missingCount} chương: ${missingText})`,
-          });
-        } else if (diff === 0) {
-          anomalies.push({
-            type: 'duplicate',
-            fromNum: prevNum,
-            toNum: currentNum,
-            fromTitle: prevTitle,
-            toTitle: ch.title,
-            diff,
-            index: i + 1,
-            message: `Trùng số chương: Có 2 "Chương ${currentNum}" đứng cạnh nhau`,
-          });
-        } else {
-          anomalies.push({
-            type: 'jump_backward',
-            fromNum: prevNum,
-            toNum: currentNum,
-            fromTitle: prevTitle,
-            toTitle: ch.title,
-            diff,
-            index: i + 1,
-            message: `Lùi số chương bất thường: Chương ${prevNum} -> Chương ${currentNum} (giảm ${Math.abs(diff)} số)`,
-          });
+function collector(joiner) {
+  const chapters=[], before=[], pending=[]
+  let current
+  function close() {
+    if (!current) return
+    const {header,lines,warnings}=current
+    const chapter={title:header.title,content:lines.join(joiner).trim(),isExtra:header.isExtra,order:chapters.length}
+    if (warnings.length) chapter.warnings=warnings
+    chapters.push(chapter)
+  }
+  function body(line) {
+    const target=current ? current.lines : before
+    if (line || target.length) target.push(line)
+    if (current && line) current.hasText=true
+  }
+  function warn(category,message) {
+    (current?.warnings || pending).push(warning(category,message))
+  }
+  function start(header, distinct=false) {
+    if (!distinct && current && !current.hasText) {
+      const prev=current.header
+      if (equivalent(prev,header)) {
+        if (!prev.name || prev.source==='toc') current.header=header
+        return
+      }
+      // A numbered heading independently confirmed by its TOC target can be
+      // followed by a second, unanchored transcription before any body text.
+      if (prev.confirmedHeading && header.source==='text' && prev.number!=null &&
+          prev.number===header.number && prev.isExtra===header.isExtra &&
+          (prev.part===header.part || (prev.part && !header.part &&
+            nameKey(prev.name.replace(/\s*\([^()]+\)$/, ''))===nameKey(header.name)))) {
+        warn('conflict','Tiêu đề theo mục lục “'+prev.title+'” khác dòng mở đầu “'+header.title+'”')
+        return
+      }
+      if (sameKind(prev,header) && prev.number!=null && prev.number===header.number &&
+          prev.source!=='text' && header.source==='text') {
+        const a=nameKey(prev.name), b=nameKey(header.name)
+        if (Math.min(a.length,b.length)>=10 && (a.startsWith(b) || b.startsWith(a) || a.slice(1)===b.slice(1))) {
+          warn('conflict','Hai cách ghi tiêu đề: '+prev.title+' / '+header.title)
+          return
+        }
+      }
+      if (sameKind(prev,header) && prev.number!=null && header.number!=null &&
+          prev.number!==header.number && prev.name && key(prev.name)===key(header.name)) {
+        const strong=prev.source==='toc' || prev.source==='heading' || header.source==='heading'
+        warn('conflict','Hai tiêu đề liền nhau khác số: '+prev.title+' / '+header.title)
+        if (strong) {
+          if (prev.source==='text') current.header=header
+          return
         }
       }
     }
-
-    prevNum = currentNum;
-    prevTitle = ch.title;
+    close()
+    current={header,lines:[],warnings:pending.splice(0),hasText:false}
   }
-
-  // ── Bước 2: Kiểm tra ranh giới DB <-> file mới ──
-  if (existingChapters && existingChapters.length > 0) {
-    // Tìm số chương cuối cùng trong DB (bỏ qua ngoại truyện)
-    let lastExistingNum = null;
-    let lastExistingTitle = '';
-    for (let i = existingChapters.length - 1; i >= 0; i--) {
-      const ch = existingChapters[i];
-      if (ch.isExtra) continue;
-      const num = extractChapterNum(ch.title);
-      if (num !== null) {
-        lastExistingNum = num;
-        lastExistingTitle = ch.title;
-        break;
-      }
-    }
-
-    // Tìm số chương đầu tiên trong file mới (bỏ qua ngoại truyện)
-    let firstNewNum = null;
-    let firstNewTitle = '';
-    for (let i = 0; i < chapters.length; i++) {
-      const ch = chapters[i];
-      if (ch.isExtra) continue;
-      const num = extractChapterNum(ch.title);
-      if (num !== null) {
-        firstNewNum = num;
-        firstNewTitle = ch.title;
-        break;
-      }
-    }
-
-    if (lastExistingNum !== null && firstNewNum !== null) {
-      const diff = firstNewNum - lastExistingNum;
-      if (diff > 1) {
-        const missingCount = diff - 1;
-        const missingText = diff === 2
-          ? `Chương ${lastExistingNum + 1}`
-          : `Chương ${lastExistingNum + 1} -> Chương ${firstNewNum - 1}`;
-        // Chèn vào đầu vì đây là lỗi quan trọng nhất (ranh giới với DB)
-        anomalies.unshift({
-          type: 'gap_with_existing',
-          fromNum: lastExistingNum,
-          toNum: firstNewNum,
-          fromTitle: lastExistingTitle,
-          toTitle: firstNewTitle,
-          diff,
-          index: 0,
-          missingCount,
-          missingText,
-          message: `[Cảnh báo] Khoảng trống với truyện đang có: Chương ${lastExistingNum} (cuối DB) -> Chương ${firstNewNum} (file mới) — Nhảy +${diff}, nghi vấn thiếu ${missingCount} chương: ${missingText}`,
-        });
-      } else if (diff === 0) {
-        anomalies.unshift({
-          type: 'duplicate_with_existing',
-          fromNum: lastExistingNum,
-          toNum: firstNewNum,
-          fromTitle: lastExistingTitle,
-          toTitle: firstNewTitle,
-          diff,
-          index: 0,
-          message: `[Cảnh báo] Trùng chương với DB: Chương ${lastExistingNum} đã tồn tại trong truyện — file mới bắt đầu cũng từ Chương ${firstNewNum}`,
-        });
-      } else if (diff < 0) {
-        anomalies.unshift({
-          type: 'overlap_with_existing',
-          fromNum: lastExistingNum,
-          toNum: firstNewNum,
-          fromTitle: lastExistingTitle,
-          toTitle: firstNewTitle,
-          diff,
-          index: 0,
-          message: `[Cảnh báo] File mới bắt đầu từ Chương ${firstNewNum} trong khi truyện đã có đến Chương ${lastExistingNum} — sẽ ghi đè hoặc chèn chéo`,
-        });
-      }
-      // diff === 1: hoàn toàn liền mạch, không cần cảnh báo
-    }
+  function line(value,source='text',labels=[]) {
+    const raw=value.trim()
+    const match=tryMatchChapterHeader(raw,source)
+    if (match && labels.length) match.source='toc'
+    const toc=labels.length ? tocHeader(labels[0]) : null
+    if (toc && match) {
+      const conflict=!equivalent(toc,match) && key(toc.title)!==key(match.name)
+      match.confirmedHeading=source==='heading' && equivalent(toc,match)
+      start(match,true)
+      if (conflict) warn('conflict','Mục lục “'+toc.title+'” khác tiêu đề “'+match.title+'”')
+    } else if (toc) {
+      start(toc,true)
+      if (raw && key(raw)!==key(toc.title) && key(raw)!==key(toc.name)) body(raw)
+    } else if (match) {
+      start(match)
+      if (match.confidence==='context' && !match.num) warn('uncertain','Nhãn phiên ngoại không số, cần kiểm tra')
+    } else if (raw) {
+      if (/^(?:chương|chuong|chapter|chap)\s+\d+/iu.test(headerKey(raw)) && !/[.。]$/.test(raw))
+        warn('uncertain','Giữ trong nội dung: '+raw.slice(0,160))
+      body(joiner==='\n' ? value : raw)
+    } else if (joiner==='\n') body('')
+    if (toc && labels.slice(1).some(t=>!equivalent(toc,tocHeader(t))))
+      warn('conflict','Các mục lục khác nhau: '+labels.join(' / '))
   }
-
-  return {
-    anomalies,
-    isPerfect: anomalies.length === 0,
-  };
+  function finish() {
+    close()
+    return {chapters,prelude:before.join(joiner).trim(),warnings:pending}
+  }
+  return {line,warn,finish,hasChapter:()=>Boolean(current),count:()=>chapters.length+Number(Boolean(current))}
 }
 
-const CHAP_LABEL = {
-  "chương": "Chương",
-  "chuong": "Chương",
-  "chapter": "Chapter",
-  "chap": "Chương",
-  "ch": "Chương",
-};
-
-// Bắt buộc phải có chữ số La Mã viết hoa thực sự (không được rỗng)
-const ROMAN_NUM = "(?:M{1,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|CM|CD|D?C{1,3}(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|XC|XL|L?X{1,3}(?:IX|IV|V?I{0,3})|IX|IV|V?I{1,3}|V|X|L|C|D|M)";
-const NUM_WORD = "(?:không|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|ngàn|linh|lẻ|nhất|nhị|tam|tứ|ngũ|lục|thất|bát|cửu|thập|bách|thiên|vạn)";
-const NUM_DIGITS = "[0-9]+(?:[\\-–_/.][0-9]+)?";
-// BẮT BUỘC phải có số, TUYỆT ĐỐI KHÔNG ĐƯỢC RỖNG
-const NUM_TOKEN = "(?:" + NUM_DIGITS + "|(?:" + NUM_WORD + "(?:\\s+" + NUM_WORD + ")*)|" + ROMAN_NUM + ")";
-const MAX_HEADER_LEN = 140;
-
-// Các hư từ tiếng Việt thường xuất hiện khi "Chương X" nằm trong một câu thoại/tự sự thông thường
-const STOP_WORDS = /^(?:của|được|là|trong|này|đã|về|sẽ|có|thì|mà|ở|khi|lại|với|cho|bởi|do|từ|đến|tại|như|đang|ra|vào|lên|xuống|theo|đều|cũng|chỉ|rất|quá|lắm|nào|gì|sao|đâu)\b/i;
-
-// 1. Dạng "Thứ 1 Chương (tên truyện) (1. 1) (tên chương)"
-const specialRe = new RegExp("^\\s*[\\[\\(【]?\\s*(?:thứ|đệ|thu|de)\\s+(" + NUM_TOKEN + ")\\s+(chương|chuong|chapter|chap)\\b.*?\\(\\s*\\d+[\\d\\s.,]*\\)\\s*(.*)$", "i");
-
-// 2. Dạng "Đệ 9 chương...", "Thứ 9 chương..."
-const deThuRe = new RegExp("^\\s*[\\[\\(【]?\\s*(?:thứ|đệ|thu|de)\\s+(" + NUM_TOKEN + ")\\s+(chương|chuong|chapter|chap)\\b\\s*[\\]\\)】]?\\s*([:\\-–—_.~·:：．、/]?|\\s+)\\s*(.*)$", "i");
-
-// 3. Dạng "Chương 9", "[Chương 9]", "Chapter 9", "Chap 9"
-const chapRe = new RegExp("^\\s*[\\[\\(【]?\\s*(chương|chuong|chapter|chap|ch)\\s+(?:thứ\\s+|đệ\\s+)?(" + NUM_TOKEN + ")\\s*[\\]\\)】]?\\s*([:\\-–—_.~·:：．、/]?|\\s+)\\s*(.*)$", "i");
-
-// 4. Dạng "Phiên ngoại", "Ngoại truyện", "Extra", "Side story"
-const extraRe = new RegExp("^\\s*[\\[\\(【]?\\s*(phiên\\s*ngoại|phien\\s*ngoai|ngoại\\s*truyện|ngoai\\s*truyen|extra|side\\s*story)\\b(?:\\s+(" + NUM_TOKEN + "))?\\s*[\\]\\)】]?\\s*([:\\-–—_.~·:：．、/]?|\\s+)\\s*(.*)$", "i");
-
-const EXTRA_LABEL = {
-  "phiên ngoại": "Phiên ngoại",
-  "phien ngoai": "Phiên ngoại",
-  "ngoại truyện": "Ngoại truyện",
-  "ngoai truyen": "Ngoại truyện",
-  "extra": "Extra",
-  "side story": "Side Story",
-};
-
-/**
- * Kiểm tra xem một tiêu đề có phải là Phiên ngoại / Ngoại truyện hay không
- */
-export function isExtraChapter(title) {
-  if (!title) return false;
-  const trimmed = title.trim();
-  return /^\s*[\\[\\(【]?(?:phiên\\s*ngoại|phien\\s*ngoai|ngoại\\s*truyện|ngoai\\s*truyen|extra\b|side\\s*story\b)/i.test(trimmed);
+function fallback(result) {
+  if (!result.chapters.length && result.prelude) {
+    result.chapters.push({title:'Nội dung',order:0,isExtra:false,content:result.prelude,
+      warnings:[...result.warnings,warning('uncertain','Không xác định được ranh giới chương')]})
+    result.prelude=''
+  }
+  return result
 }
 
-/**
- * Trình khớp tiêu đề chuyên biệt dành riêng cho bộ "Hoang Cổ":
- * CHỈ CHỌN CÁC DÒNG CÓ DẠNG "Chương X - tên chương" ĐỂ LÀM MỐC PHÂN CHIA
- */
-export function matchHoangCoHeader(line) {
-  const trimmed = line ? line.trim() : '';
-  if (!trimmed || trimmed.length > MAX_HEADER_LEN) return null;
-
-  // Bắt chính xác dạng "Chương X - tên chương" (với dấu gạch ngang -, –, —)
-  const m = trimmed.match(/^\s*chương\s+(\d+)\s*[-–—]\s*(.*)$/i);
-  if (m) {
-    const num = m[1];
-    const rawName = (m[2] || '').trim().replace(/^[-–—:\s]+/, '');
-    const name = normalizeVietnamese(rawName);
-    const title = `Chương ${num}${name ? ' - ' + name : ''}`;
-    return { label: 'Chương', num, name, title: capFirstLetters(title), extra: false };
-  }
-
-  // Hỗ trợ Phiên ngoại dạng "Phiên ngoại X - tên" nếu có
-  const extraMatch = trimmed.match(/^\s*(phiên\s*ngoại|phien\\s*ngoai|ngoại\s*truyện|ngoai\\s*truyen)\s*(\d+)?\s*[-–—]\s*(.*)$/i);
-  if (extraMatch) {
-    const num = extraMatch[2] ? ' ' + extraMatch[2] : '';
-    const rawName = (extraMatch[3] || '').trim().replace(/^[-–—:\s]+/, '');
-    const name = normalizeVietnamese(rawName);
-    const title = `Phiên ngoại${num}${name ? ' - ' + name : ''}`;
-    return { label: 'Phiên ngoại', num: (extraMatch[2] || '').trim(), name, title: capFirstLetters(title), extra: true };
-  }
-
-  return null;
-}
-
-/**
- * Thử khớp một dòng với tiêu đề chương.
- * CHỈ NHẬN 3 DẠNG:
- *   1. "Chương X[: tên chương]"        — X là chữ số Arab, dấu : tùy chọn
- *   2. "Thứ/Đệ X chương[: tên chương]" — X là chữ số Arab, dấu : tùy chọn
- *   3. "Phiên ngoại X[: tên chương]"   — X là chữ số Arab (bắt buộc có số), dấu : tùy chọn, liệt vào ngoại truyện
- */
-export function tryMatchChapterHeader(line) {
-  const trimmed = line ? line.trim() : '';
-  if (!trimmed || trimmed.length > MAX_HEADER_LEN) return null;
-
-  // 1. "Chương X" / "Chương X : tên" / "Chương X: tên"
-  let m = trimmed.match(/^(?:chương|chuong)\s+(\d+(?:[.\-]\d+)?)\s*:?\s*(.*)$/i);
-  if (m) {
-    const num = m[1].trim();
-    const rawName = m[2].trim();
-    const name = normalizeVietnamese(rawName).replace(/^[:\s\-–—_.]+/, '');
-    const title = 'Chương ' + num + (name ? ': ' + name : '');
-    return { label: 'Chương', num, name, title: capFirstLetters(title), extra: false };
-  }
-
-  // 2. "Thứ X chương" / "Đệ X chương"
-  m = trimmed.match(/^(?:thứ|thu|đệ|de)\s+(\d+(?:[.\-]\d+)?)\s+(?:chương|chuong)\s*:?\s*(.*)$/i);
-  if (m) {
-    const num = m[1].trim();
-    const rawName = m[2].trim();
-    const name = normalizeVietnamese(rawName).replace(/^[:\s\-–—_.]+/, '');
-    const title = 'Chương ' + num + (name ? ': ' + name : '');
-    return { label: 'Chương', num, name, title: capFirstLetters(title), extra: false };
-  }
-
-  // 3. "Phiên ngoại X" / "Phiên ngoại X : tên" (bắt buộc phải có số X)
-  m = trimmed.match(/^(?:phiên\s*ngoại|phien\s*ngoai)\s+(\d+(?:[.\-]\d+)?)\s*:?\s*(.*)$/i);
-  if (m) {
-    const num = m[1].trim();
-    const rawName = m[2].trim();
-    const name = normalizeVietnamese(rawName).replace(/^[:\s\-–—_.]+/, '');
-    const title = 'Phiên ngoại ' + num + (name ? ': ' + name : '');
-    return { label: 'Phiên ngoại', num, name, title: capFirstLetters(title), extra: true };
-  }
-
-  return null;
-}
-
-
-
-/**
- * Xử lý đường dẫn tương đối trong zip của file EPUB
- */
-function resolvePath(baseDir, relativePath) {
-  if (!relativePath) return '';
-  if (relativePath.startsWith('/')) relativePath = relativePath.slice(1);
-  const stack = baseDir ? baseDir.split('/').filter(Boolean) : [];
-  const parts = relativePath.split('/');
-  for (const part of parts) {
-    if (part === '.' || part === '') continue;
-    if (part === '..') {
-      if (stack.length > 0) stack.pop();
-    } else {
-      stack.push(part);
-    }
-  }
-  return stack.join('/');
-}
-
-/**
- * Trích xuất toàn bộ TOC từ toc.ncx hoặc nav.xhtml
- */
-async function extractEpubTocMap(zip, opfDir, manifest) {
-  const fileItemsMap = new Map();
-  const directMap = new Map();
-
-  function addTocEntry(rawSrc, rawLabel) {
-    if (!rawSrc || !rawLabel) return;
-    const label = normalizeVietnamese(rawLabel.trim());
-    const cleanSrc = rawSrc.split('#')[0];
-    const hash = rawSrc.includes('#') ? rawSrc.split('#')[1] : '';
-
-    const resolvedClean = resolvePath(opfDir, cleanSrc);
-    const resolvedFull = hash ? `${resolvedClean}#${hash}` : resolvedClean;
-
-    directMap.set(resolvedFull, label);
-
-    if (!fileItemsMap.has(resolvedClean)) {
-      fileItemsMap.set(resolvedClean, []);
-    }
-    fileItemsMap.get(resolvedClean).push({ id: hash, label, src: resolvedFull });
-  }
-
-  // 1. Thử đọc toc.ncx
-  try {
-    let ncxHref = '';
-    for (const [id, item] of Object.entries(manifest)) {
-      if (item.mediaType === 'application/x-dtbncx+xml' || item.href.endsWith('.ncx')) {
-        ncxHref = item.href;
-        break;
+// Infer a weak title only when body lines separate it from the surrounding
+// headings. At a file edge require two matching candidates and one anchor.
+function inferTitles(lines) {
+  const inferred = new Set()
+  let previous = null, pending = [], body = false
+  function finish(next) {
+    if (pending.length && body) {
+      const first = pending[0].number
+      const left = previous === first - 1
+      const right = next === first + pending.length
+      if ((left && right) || (pending.length >= 2 &&
+          ((previous == null && right) || (left && next == null)))) {
+        for (const item of pending) inferred.add(item.index)
       }
     }
-
-    if (ncxHref) {
-      const fullNcxPath = resolvePath(opfDir, ncxHref);
-      const ncxFile = zip.file(fullNcxPath) || zip.file(decodeURIComponent(fullNcxPath));
-      if (ncxFile) {
-        const ncxXml = await ncxFile.async('string');
-        const doc = new DOMParser().parseFromString(ncxXml, 'application/xml');
-        doc.querySelectorAll('navPoint').forEach(np => {
-          const label = np.querySelector('navLabel text')?.textContent;
-          const src = np.querySelector('content')?.getAttribute('src');
-          if (label && src) addTocEntry(src, label);
-        });
-      }
+    pending = []
+  }
+  for (let i=0; i<lines.length; i++) {
+    const line=lines[i].trim()
+    if (!line) continue
+    if (!/^(?:ch|đệ\s|thứ\s|phiên\s*ngoại|ngoại\s*truyện|extra\s|side\s*story|第|番外)/iu.test(line)) {
+      body=true
+      continue
     }
-  } catch (e) {}
-
-  // 2. Thử đọc nav.xhtml (EPUB 3)
-  try {
-    let navHref = '';
-    for (const [id, item] of Object.entries(manifest)) {
-      if (item.properties?.includes('nav') || item.href.includes('nav')) {
-        navHref = item.href;
-        break;
-      }
+    const header=tryMatchChapterHeader(line)
+    if (header) {
+      const number=header.isExtra || header.part ? null : header.number
+      finish(number)
+      previous=number
+      body=false
+      continue
     }
-    if (navHref) {
-      const fullNavPath = resolvePath(opfDir, navHref);
-      const navFile = zip.file(fullNavPath) || zip.file(decodeURIComponent(fullNavPath));
-      if (navFile) {
-        const navHtml = await navFile.async('string');
-        const doc = new DOMParser().parseFromString(navHtml, 'text/html');
-        doc.querySelectorAll('nav[epub\\:type="toc"] a, nav.toc a, ol a').forEach(a => {
-          const label = a.textContent;
-          const href = a.getAttribute('href');
-          if (label && href) addTocEntry(href, label);
-        });
-      }
+    const candidate=tryMatchChapterHeader(line,'heading')
+    if (!candidate || candidate.isExtra || candidate.part || line.length>140 ||
+        !/^\p{Ll}/u.test(candidate.name) || /[.。…;]$/u.test(line) ||
+        /^(?:của|đã|là|trong|này|được|có|sẽ|vừa|nói về|kể về|đề cập|giải thích|nằm trong|cho biết|ghi rõ|kết thúc tại)(?:\s|$)/iu.test(candidate.name)) {
+      body=true
+      continue
     }
-  } catch (e) {}
-
-  return { fileItemsMap, directMap };
+    const expected=pending.length ? pending.at(-1).number+1 : previous==null ? candidate.number : previous+1
+    if (candidate.number!==expected || (!body && (previous!=null || pending.length))) {
+      previous=null
+      pending=[]
+    } else pending.push({index:i, number:candidate.number})
+    body=false
+  }
+  finish(null)
+  return inferred
 }
 
-/**
- * Trích xuất ảnh bìa tự động từ EPUB
- */
+export function parseTxtFile(text,filename='') {
+  const out=collector('\n')
+  const lines=text.replace(/^\ufeff/,'').split(/\r\n?|\n/)
+  const inferred=inferTitles(lines)
+  lines.forEach((line,i)=>out.line(line,inferred.has(i)?'heading':'text'))
+  const {chapters,prelude}=fallback(out.finish())
+  return {title:filename.replace(/\.[^.]+$/,'').trim(),description:prelude,prelude,chapters}
+}
+
+function decode(value) {
+  try { return decodeURIComponent(value) } catch { return value }
+}
+const dir = path => path.slice(0,path.lastIndexOf('/')+1)
+function resolvePath(base,href) {
+  const parts=[]
+  const path=decode(href.split(/[?#]/)[0])
+  for (const part of ((path.startsWith('/')?'':base)+path).split('/')) {
+    if (part==='..') parts.pop()
+    else if (part && part!=='.') parts.push(part)
+  }
+  return parts.join('/').normalize('NFC')
+}
+const xml = text => new DOMParser().parseFromString(text,'application/xml')
+const elements = (doc,name) => Array.from(doc.getElementsByTagNameNS('*',name))
+const tokens = (el,name) => (el.getAttribute(name)||'').split(/\s+/)
+const blocks=/^(?:p|div|h[1-6]|li|section|article|main|aside|header|footer|blockquote|pre|td|tr|figure|figcaption|nav|hr|dt|dd|address|center)$/i
+
+// Traverse each text node once. Nested inline markup contributes to one logical line.
+function consumeHtml(doc,entries,out) {
+  const root=doc.body || doc
+  const anchors=new Map()
+  for (const {id,label} of entries) {
+    if (!label) continue
+    const k=decode(id||'')
+    if (!anchors.has(k)) anchors.set(k,new Set())
+    anchors.get(k).add(label.trim())
+  }
+  const links=Array.from(root.querySelectorAll('a[href]'))
+  const chapterLinks=links.filter(a=>tryMatchChapterHeader(a.textContent,'toc') && !/^(?:\w+:|\/\/)/i.test(a.getAttribute('href')))
+  const navigation=new Set()
+  const tocTitle=/^(?:mục lục|contents|table of contents|document outline)$/iu
+  const outline=links.length && Array.from(root.querySelectorAll('h1,h2,h3,p,b,strong,center')).some(h=>tocTitle.test(headerKey(h.textContent)))
+  if (outline || chapterLinks.length>=2) {
+    const rest=root.cloneNode(true)
+    rest.querySelectorAll('a[href]').forEach(a=>a.remove())
+    const residue=headerKey(rest.textContent)
+    if (tocTitle.test(residue) || (!residue && chapterLinks.length>=2)) return
+  }
+  if (chapterLinks.length>=2) {
+    const groups=new Map()
+    for (const link of chapterLinks) {
+      const parent=link.closest('p,li,div,section') || root
+      if (!groups.has(parent)) groups.set(parent,[])
+      groups.get(parent).push(link)
+    }
+    const standalone=[]
+    for (const [parent,group] of groups) {
+      if (group.length===1 && parent!==root && headerKey(parent.textContent)===headerKey(group[0].textContent))
+        standalone.push(group[0])
+      if (group.length<2) continue
+      const size=group.reduce((n,a)=>n+headerKey(a.textContent).length,0)
+      if (size>=headerKey(parent.textContent).length*0.65)
+        for (const link of group) navigation.add(link)
+    }
+    // A linked heading followed by prose is not a navigation menu.
+    const isolated=new Set(standalone.map(link=>link.closest('p,li,div,section')))
+    for (const link of standalone) {
+      const parent=link.closest('p,li,div,section')
+      if (isolated.has(parent.previousElementSibling) || isolated.has(parent.nextElementSibling))
+        navigation.add(link)
+    }
+  }
+  const rows=[]
+  let buffer='',labels=[...(anchors.get('')||[])],heading=false
+  anchors.delete('')
+  let anchored=false, semantic=false
+  function flush() {
+    const text=buffer.trim()
+    buffer=''
+    if (!text) return
+    rows.push({text,source:heading?'heading':'text',labels,anchored,semantic})
+    anchored=false
+    labels=[]
+  }
+  function walk(el) {
+    if (el.nodeType===3) {
+      const lines=el.nodeValue.split(/\r\n?|\n/)
+      for (let i=0;i<lines.length;i++) {
+        if (i && (lines.length>2 || tryMatchChapterHeader(buffer))) flush()
+        else if (i) buffer+=' '
+        buffer+=lines[i]
+      }
+      return
+    }
+    if (el.nodeType!==1) return
+    const tag=el.localName
+    if (/^(?:script|style|template|head|noscript)$/i.test(tag) || navigation.has(el)) return
+    if (tag==='nav' && (tokens(el,'epub:type').includes('toc') || el.getAttribute('role')==='doc-toc')) return
+    const block=blocks.test(tag) || tag==='br'
+    const id=el.id || el.getAttribute('name')
+    if (block || anchors.has(id)) flush()
+    if (anchors.has(id)) { anchored=true; labels.push(...anchors.get(id)); anchors.delete(id) }
+    const prev=heading, previousSemantic=semantic
+    if (/^h[1-6]$/i.test(tag) || el.getAttribute('role')==='heading') semantic=true
+    if (semantic ||
+        (tag==='p' && el.querySelector('b,strong') && el.getAttribute('align')==='center')) heading=true
+    for(let child=el.firstChild;child;child=child.nextSibling) walk(child)
+    if (block || (/^(b|strong)$/.test(tag) && el.nextSibling?.nodeType===3 &&
+        el.nextSibling.textContent.trim() && tryMatchChapterHeader(buffer) && !/^\s*chương\s*\d+\s*[-:]*\s*$/iu.test(buffer))) flush()
+    heading=prev
+    semantic=previousSemantic
+  }
+  walk(root)
+  flush()
+  if (navigation.size) {
+    for(let i=rows.length-1;i>=0;i--) if(tocTitle.test(headerKey(rows[i].text))) rows.splice(i,1)
+    if (!rows.length || (navigation.size>1 && rows.every(row=>/^(?:introduction|giới thiệu)$/iu.test(row.text)))) return
+  }
+  if (!rows.length && (navigation.size || root.querySelector('nav'))) return
+  const count=out.count()
+  const hasNumbered=rows.some(row=>tryMatchChapterHeader(row.text,row.source))
+  // Front matter may start with a TOC-linked book title above the link list.
+  const frontIndex=!out.hasChapter() && !hasNumbered && navigation.size>0
+  const headingOnly=!hasNumbered && !entries.length && !navigation.size
+  const inferred=inferTitles(rows.map(row=>row.text))
+  for(const [index,row] of rows.entries()) {
+    if (inferred.has(index)) row.source='heading'
+    // A semantic heading can establish a boundary even when the TOC only
+    // supplies a volume label, or omits this heading entirely.
+    const named = !frontIndex && (row.semantic || row.anchored || headingOnly)
+    if (named && row.source==='heading' && !tryMatchChapterHeader(row.text,'heading') &&
+        !tocTitle.test(headerKey(row.text))) {
+      const next=rows[index+1]
+      const group=/^(?:quyển|tập|phần|volume|part|book)\s+(?:\d+|[ivxlcdm]+)(?:$|[\s:.-])/iu.test(headerKey(row.text))
+      if (group && next && (next.source==='heading' || tryMatchChapterHeader(next.text))) {
+        out.line(row.text)
+        continue
+      }
+      // A matching TOC name may be the only source of a number or extra label.
+      const matching=row.labels.find(label=>{
+        const header=tryMatchChapterHeader(label,'toc')
+        return header && key(header.name)===key(row.text)
+      })
+      if (matching) {
+        out.line(row.text,'heading',[matching,...row.labels.filter(label=>label!==matching)])
+        continue
+      }
+      out.line(row.text,'heading',[row.text])
+      if (row.labels.some(label=>key(label)!==key(row.text)))
+        out.warn('conflict','Mục lục “'+row.labels.join(' / ')+'” khác tiêu đề “'+row.text+'”')
+      else if (!row.labels.length)
+        out.warn('uncertain','Dùng heading không có số làm tiêu đề, cần kiểm tra trang phụ')
+      continue
+    }
+    // A package/volume label can point to the same file as a chapter.
+    // Keep unmatched introductory text, not an invented empty chapter.
+    if (frontIndex) row.labels=[]
+    if (row.labels.length && (hasNumbered || navigation.size)) {
+      const specific=row.labels.filter(label=>tryMatchChapterHeader(label,'toc') || key(label)===key(row.text))
+      if (specific.length || !tryMatchChapterHeader(row.text,row.source)) row.labels=specific
+    }
+    out.line(row.text,row.source,row.labels)
+  }
+  if (labels.length && !navigation.size) {
+    if (labels.some(label=>tryMatchChapterHeader(label,'toc'))) out.line('','toc',labels)
+    else out.warn('uncertain','Mục lục trỏ tới vị trí không có văn bản: '+labels.join(' / '))
+  }
+  if (anchors.size) out.warn('structure','Không tìm thấy '+anchors.size+' điểm neo trong tài liệu')
+  if (rows.length && out.count()===count && !rows.some(r=>r.labels.length))
+    out.warn('uncertain',out.hasChapter()?'XHTML không có tiêu đề, đã nối vào chương trước':'Đã giữ phần mở đầu trước chương đầu tiên')
+}
+
+export function extractChaptersFromHtml(doc,defaultTocTitle='',fileTocItems=[]) {
+  const out=collector('\n\n')
+  const items=[...fileTocItems]
+  if (defaultTocTitle && !items.length) items.push({id:'',label:defaultTocTitle})
+  consumeHtml(doc,items,out)
+  return out.finish()
+}
 async function extractEpubCover(zip, opfDir, opfDoc, manifest) {
   try {
     let coverHref = '';
@@ -438,388 +380,96 @@ async function extractEpubCover(zip, opfDir, opfDoc, manifest) {
   return '';
 }
 
-/**
- * Tách HTML thành danh sách các chương độc lập
- * - Quét tìm tất cả các vị trí phân tách chương
- * - Đối với bộ "Hoang Cổ": CHỈ CHỌN CÁC DÒNG CÓ DẠNG "Chương X - tên chương"
- */
-export function extractChaptersFromHtml(doc, defaultTocTitle = '', fileTocItems = [], isHoangCo = false) {
-  const body = doc.body;
-  if (!body) return { chapters: [], prelude: '' };
-
-  const matcher = isHoangCo ? matchHoangCoHeader : tryMatchChapterHeader;
-
-  // 1. Loại bỏ các thẻ rác
-  body.querySelectorAll('script, style, nav, aside, svg, link, header, footer, noscript, hr').forEach(n => n.remove());
-
-  // 2. Thay thế tất cả <br> thành ký tự xuống dòng
-  body.querySelectorAll('br').forEach(br => {
-    br.replaceWith(document.createTextNode('\n'));
-  });
-
-  // 3. Xây dựng bảng ID -> TOC Title
-  const idToTocMap = new Map();
-  if (fileTocItems && fileTocItems.length > 0) {
-    fileTocItems.forEach(item => {
-      if (item.id) idToTocMap.set(item.id, item.label);
-    });
-  }
-
-  // 4. Lấy tất cả các thẻ leaf block
-  const leafBlocks = Array.from(body.querySelectorAll('p, div, blockquote, li, h1, h2, h3, h4, h5, h6, section, article')).filter(el => {
-    if ((el.tagName === 'DIV' || el.tagName === 'SECTION' || el.tagName === 'ARTICLE') && el.querySelector('p, div, blockquote, li, section, article')) {
-      return false;
-    }
-    return true;
-  });
-
-  // Helper nhận diện element có phải là Chapter Header không
-  function checkElementForHeader(el) {
-    if (!el) return null;
-
-    if (el.id && idToTocMap.has(el.id)) {
-      const label = idToTocMap.get(el.id);
-      const matched = matcher(label);
-      if (matched) return { title: matched.title, num: matched.num || '', isExtra: matched.extra };
-    }
-
-    const anchor = el.querySelector('a[id], a[name], [id]');
-    if (anchor) {
-      const anchorId = anchor.getAttribute('id') || anchor.getAttribute('name');
-      if (anchorId && idToTocMap.has(anchorId)) {
-        const label = idToTocMap.get(anchorId);
-        const matched = matcher(label);
-        if (matched) return { title: matched.title, num: matched.num || '', isExtra: matched.extra };
-      }
-    }
-
-    const rawText = normalizeVietnamese(el.textContent || '').trim();
-    if (!rawText) return null;
-
-    const matched = matcher(rawText);
-    if (matched) return { title: matched.title, num: matched.num || '', isExtra: matched.extra };
-
-    return null;
-  }
-
-  const chapters = [];
-  let currentHeader = null;
-  let currentParas = [];
-  let preludeParas = [];
-
-  function commitChapter() {
-    if (currentHeader && currentParas.length > 0) {
-      const content = currentParas.join('\n\n').trim();
-      if (content.length >= 10 || currentHeader.title) {
-        chapters.push({
-          title: capFirstLetters(currentHeader.title),
-          content: content || 'Nội dung chương trống.',
-          isExtra: currentHeader.isExtra || isExtraChapter(currentHeader.title),
-        });
-      }
-    }
-    currentParas = [];
-  }
-
-  function handleNewHeader(newHeader) {
-    // Nếu tiêu đề mới trùng số chương hoặc trùng tên với tiêu đề hiện tại
-    if (currentHeader && ((newHeader.num && currentHeader.num === newHeader.num) || newHeader.title === currentHeader.title)) {
-      return;
-    }
-    commitChapter();
-    currentHeader = newHeader;
-  }
-
-  if (leafBlocks.length > 0) {
-    leafBlocks.forEach(el => {
-      const headerInfo = checkElementForHeader(el);
-      if (headerInfo) {
-        handleNewHeader(headerInfo);
-        return;
-      }
-
-      const raw = normalizeVietnamese(el.textContent || '').trim();
-      if (!raw) return;
-
-      const subLines = raw.split(/\n+/).map(l => l.trim()).filter(Boolean);
-      subLines.forEach(line => {
-        const lineHeader = matcher(line);
-        if (lineHeader) {
-          handleNewHeader({ title: lineHeader.title, num: lineHeader.num || '', isExtra: lineHeader.extra });
-          return;
-        }
-
-        if (currentHeader) {
-          // Bỏ qua nếu dòng này trùng với tiêu đề chương hiện tại
-          const normLine = line.toLowerCase();
-          const normTitle = currentHeader.title.toLowerCase();
-          if (normLine === normTitle || normTitle.includes(normLine) || normLine.includes(normTitle)) {
-            return;
-          }
-          currentParas.push(line);
-        } else {
-          preludeParas.push(line);
-        }
-      });
-    });
-    commitChapter();
-  }
-
-  // Fallback nếu không có thẻ block hoặc không tìm thấy header nào
-  if (chapters.length === 0) {
-    const raw = normalizeVietnamese(body.textContent || '');
-    const lines = raw.split(/\n+/).map(l => l.trim()).filter(Boolean);
-
-    for (const line of lines) {
-      const lineHeader = matcher(line);
-      if (lineHeader) {
-        handleNewHeader({ title: lineHeader.title, num: lineHeader.num || '', isExtra: lineHeader.extra });
-        continue;
-      }
-
-      if (currentHeader) {
-        currentParas.push(line);
-      } else {
-        preludeParas.push(line);
-      }
-    }
-    commitChapter();
-  }
-
-  // CHỈ tạo chương fallback nếu defaultTocTitle THỰC SỰ là một tiêu đề chương hợp lệ
-  if (chapters.length === 0) {
-    const content = preludeParas.join('\n\n').trim();
-    if (content.length >= 30 && defaultTocTitle) {
-      const matched = matcher(defaultTocTitle);
-      if (matched) {
-        chapters.push({
-          title: matched.title,
-          content: content,
-          isExtra: matched.extra,
-        });
-        preludeParas = [];
-      }
+async function tocIndex(files,manifest,base,out) {
+  const index=new Map()
+  for (const item of Object.values(manifest)) {
+    const ncx=item.mediaType==='application/x-dtbncx+xml' || /\.ncx$/i.test(item.href)
+    if (!ncx && !item.properties.split(/\s+/).includes('nav')) continue
+    const path=resolvePath(base,item.href)
+    const file=files.get(path)
+    if (!file) { out.warn('structure','Thiếu tệp mục lục '+path); continue }
+    const source=await file.async('string')
+    const doc=ncx ? xml(source) : new DOMParser().parseFromString(source,'text/html')
+    const nav=ncx ? null : Array.from(doc.querySelectorAll('nav')).find(el=>
+      tokens(el,'epub:type').includes('toc') || el.getAttribute('role')==='doc-toc') || doc.querySelector('nav') || doc
+    const entries=ncx ? elements(doc,'navPoint') : nav.querySelectorAll('a[href]')
+    if (!entries.length) out.warn('structure','Mục lục không có liên kết hợp lệ: '+path)
+    for (const entry of entries) {
+      const link=ncx ? Array.from(entry.children).find(c=>c.localName==='content') : entry
+      const label=(ncx ? Array.from(entry.children).find(c=>c.localName==='navLabel') : entry)?.textContent.trim()
+      const href=link?.getAttribute(ncx?'src':'href')
+      if (!href || !label || /^(?:\w+:|\/\/)/.test(href)) continue
+      const target=href.startsWith('#') ? path : resolvePath(dir(path),href)
+      if (!files.has(target)) { out.warn('structure','Đích mục lục không tồn tại: '+target); continue }
+      const id=href.split('#')[1] || ''
+      if (!index.has(target)) index.set(target,[])
+      index.get(target).push({id,label})
     }
   }
-
-  return {
-    chapters,
-    prelude: preludeParas.join('\n\n').trim(),
-  };
+  return index
 }
 
-/**
- * Parse plain text file (.txt)
- */
-export function parseTxtFile(text, filename = '') {
-  text = normalizeVietnamese(text);
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-
-  // A mention in the story is insufficient to select the dash-only format.
-  const hasHoangCoHint = /hoang\s*c[oổ]/i.test(filename) || /hoang\s*c[oổ]/i.test(text.slice(0, 1000));
-  const isHoangCo = hasHoangCoHint && lines.some(line => matchHoangCoHeader(line));
-  const explicitChapterHeader = /^\s*(?:chương|chuong)\s+\d+(?:[.-]\d+)?\s*:/i;
-  const matcher = isHoangCo
-    ? line => matchHoangCoHeader(line) || (explicitChapterHeader.test(line) ? tryMatchChapterHeader(line) : null)
-    : tryMatchChapterHeader;
-
-  const chaps = [];
-  let cur = null;
-  let preLines = [];
-
-  function commitTxtChapter() {
-    if (cur) {
-      chaps.push(cur);
-    }
-    cur = null;
+export async function parseEpubFile(arrayBuffer, filename='') {
+  const {default:JSZip}=await import('jszip')
+  const start=performance.now()
+  const zip=await JSZip.loadAsync(arrayBuffer)
+  const files=new Map(Object.values(zip.files).filter(f=>!f.dir).map(f=>[f.name.normalize('NFC'),f]))
+  const afterZip=performance.now()
+  const out=collector('\n\n')
+  const container=files.get('META-INF/container.xml')
+  const root=container && elements(xml(await container.async('string')),'rootfile')[0]
+  let path=resolvePath('',root?.getAttribute('full-path') || '')
+  if (!files.has(path)) {
+    path=[...files.keys()].find(name=>/\.opf$/i.test(name))
+    out.warn('structure','Container không hợp lệ, đã tìm OPF trong gói')
   }
-
-  for (const line of lines) {
-    const h = matcher(line);
-    if (h) {
-      // Nếu dòng này là tiêu đề kép lặp lại của chương hiện tại
-      if (cur && ((h.num && cur.num === h.num) || h.title === cur.title)) {
-        continue;
-      }
-      commitTxtChapter();
-      cur = { title: h.title, num: h.num, extra: h.extra, lines: [] };
-      continue;
-    }
-    if (!cur) {
-      if (line.trim()) preLines.push(line.trim());
-      continue;
-    }
-    cur.lines.push(line);
+  const base=path ? dir(path) : ''
+  const opf=xml(path ? await files.get(path).async('string') : '<package/>')
+  const manifest=Object.create(null)
+  for (const item of elements(opf,'item')) {
+    const href=item.getAttribute('href')
+    if (item.id && href) manifest[item.id]={href,mediaType:item.getAttribute('media-type') || '',properties:item.getAttribute('properties') || ''}
   }
-  commitTxtChapter();
-
-  // Preserve recognized chapter boundaries even when a chapter has no body.
-  const result = chaps.map((c, i) => ({
-    title: c.title,
-    content: formatChapterContent(c.lines.join("\n")),
-    order: i,
-    isExtra: !!c.extra,
-  })).filter(c => chaps.length > 1 || c.content.trim().length > 0);
-
-  const description = result.length ? normalizeVietnamese(preLines.join("\n\n").trim()) : "";
-  const defaultTitle = filename ? filename.replace(/\.[^/.]+$/, '').trim() : '';
-
-  return {
-    title: defaultTitle,
-    description: description || '',
-    chapters: result.length ? result : [{
-      title: defaultTitle || 'Nội dung',
-      content: formatChapterContent(text),
-      order: 0,
-      isExtra: false,
-    }],
-  };
+  const spine=[]
+  for(const ref of elements(opf,'itemref')) {
+    const item=manifest[ref.getAttribute('idref')]
+    if (!item) { out.warn('structure','Spine tham chiếu mục không tồn tại: '+ref.getAttribute('idref')); continue }
+    if (!item.mediaType || /html/i.test(item.mediaType) || /\.x?html?$/i.test(item.href))
+      spine.push(resolvePath(base,item.href))
+  }
+  if (!spine.length) {
+    out.warn('structure','Không có Spine hợp lệ. Cần kiểm tra thứ tự tài liệu.')
+    for(const item of elements(opf,'item')) {
+      const href=item.getAttribute('href')
+      if (href && /html/i.test(item.getAttribute('media-type') || href)) spine.push(resolvePath(base,href))
+    }
+    if (!spine.length) for(const name of files.keys()) if (/\.x?html?$/i.test(name)) spine.push(name)
+  }
+  const toc=await tocIndex(files,manifest,base,out)
+  const afterIndex=performance.now()
+  const parser=new DOMParser()
+  let lastYield=afterIndex
+  for (const name of spine) {
+    const file=files.get(name)
+    if (!file) { out.warn('structure','Thiếu tệp trong Spine: '+name); continue }
+    const html=await file.async('string')
+    consumeHtml(parser.parseFromString(html,'text/html'),toc.get(name)||[],out)
+    if (performance.now()-lastYield>45) {
+      await new Promise(resolve=>setTimeout(resolve,0))
+      lastYield=performance.now()
+    }
+  }
+  const result=fallback(out.finish())
+  if (!result.chapters.length) throw new Error('EPUB không có văn bản đọc được. '+result.warnings.map(w=>w.message).join(' '))
+  const description=elements(opf,'description')[0]?.textContent.trim() || ''
+  const timing={zip:afterZip-start,index:afterIndex-afterZip,xhtml:performance.now()-afterIndex}
+  return {title:elements(opf,'title')[0]?.textContent.trim() || filename.replace(/\.[^.]+$/,''),
+    description:[...new Set([description,result.prelude].filter(Boolean))].join('\n\n'),
+    prelude:result.prelude,coverUrl:await extractEpubCover(zip,base,opf,manifest),chapters:result.chapters,timing}
 }
 
-/**
- * Parse .epub file siêu cấp chuẩn xác (EPUB 2 & EPUB 3)
- */
-export async function parseEpubFile(arrayBuffer, filename = '') {
-  const { default: JSZip } = await import('jszip');
-  const zip = await JSZip.loadAsync(arrayBuffer);
-
-  let opfPath = '';
-  try {
-    const containerXml = await zip.file("META-INF/container.xml")?.async("string");
-    if (containerXml) {
-      const containerDoc = new DOMParser().parseFromString(containerXml, "application/xml");
-      const rootfile = containerDoc.querySelector("rootfile");
-      if (rootfile) opfPath = rootfile.getAttribute("full-path") || '';
-    }
-  } catch (e) {}
-
-  if (!opfPath) {
-    const opfEntry = Object.keys(zip.files).find(p => p.endsWith('.opf'));
-    opfPath = opfEntry || 'content.opf';
-  }
-
-  const opfDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
-  let opfDoc = null;
-  let bookTitle = '';
-  let bookDesc = '';
-  const manifest = {};
-  const spineHrefs = [];
-
-  const opfFile = zip.file(opfPath) || zip.file(decodeURIComponent(opfPath));
-  if (opfFile) {
-    const opfXml = await opfFile.async("string");
-    opfDoc = new DOMParser().parseFromString(opfXml, "application/xml");
-
-    const metaTitle = opfDoc.querySelector("metadata title, dc\\:title, title")?.textContent;
-    if (metaTitle) bookTitle = normalizeVietnamese(metaTitle.trim());
-
-    const metaDesc = opfDoc.querySelector("metadata description, dc\\:description, description")?.textContent;
-    if (metaDesc) bookDesc = normalizeVietnamese(metaDesc.trim());
-
-    opfDoc.querySelectorAll("manifest item").forEach(item => {
-      const id = item.getAttribute("id");
-      const href = item.getAttribute("href");
-      const mediaType = item.getAttribute("media-type") || '';
-      const properties = item.getAttribute("properties") || '';
-      if (id && href) {
-        manifest[id] = { href, mediaType, properties };
-      }
-    });
-
-    opfDoc.querySelectorAll("spine itemref").forEach(ref => {
-      const idref = ref.getAttribute("idref");
-      if (manifest[idref]) {
-        spineHrefs.push(manifest[idref].href);
-      }
-    });
-  }
-
-  if (spineHrefs.length === 0) {
-    Object.keys(zip.files)
-      .filter(p => /\.(html|xhtml|htm)$/i.test(p) && !/nav|toc|cover/i.test(p))
-      .sort()
-      .forEach(p => spineHrefs.push(p.startsWith(opfDir) ? p.slice(opfDir.length) : p));
-  }
-
-  const { fileItemsMap, directMap } = await extractEpubTocMap(zip, opfDir, manifest);
-  const coverUrl = opfDoc ? await extractEpubCover(zip, opfDir, opfDoc, manifest) : '';
-
-  const isHoangCo = /hoang\s*c[oổ]/i.test(filename) || /hoang\s*c[oổ]/i.test(bookTitle) || /hoang\s*c[oổ]/i.test(opfPath);
-
-  const parsedChapters = [];
-  const preludeBlocks = [];
-
-  for (const rawHref of spineHrefs) {
-    const fullPath = resolvePath(opfDir, rawHref);
-    const zfile = zip.file(fullPath) || zip.file(decodeURIComponent(fullPath));
-    if (!zfile) continue;
-
-    const tocItems = fileItemsMap.get(fullPath) || fileItemsMap.get(rawHref) || [];
-    const defaultTocTitle = directMap.get(fullPath) || (tocItems.length === 1 ? tocItems[0].label : '');
-
-    try {
-      const html = await zfile.async("string");
-      const doc = new DOMParser().parseFromString(html, "text/html");
-
-      const { chapters, prelude } = extractChaptersFromHtml(doc, defaultTocTitle, tocItems, isHoangCo);
-
-      if (prelude && parsedChapters.length === 0) {
-        preludeBlocks.push(prelude);
-      }
-
-      if (chapters.length > 0) {
-        chapters.forEach(chap => {
-          parsedChapters.push(chap);
-        });
-      }
-    } catch (err) {
-      // Continue next chapter
-    }
-  }
-
-  // Fallback: nếu toàn bộ file EPUB không có chương nào, tạo 1 chương duy nhất
-  if (parsedChapters.length === 0) {
-    const allContent = preludeBlocks.join('\n\n').trim();
-    if (allContent) {
-      parsedChapters.push({
-        title: bookTitle || filename.replace(/\.[^/.]+$/, '').trim() || 'Nội dung',
-        content: allContent,
-        order: 0,
-        isExtra: false,
-      });
-    }
-  }
-
-  // Đánh lại số thứ tự order
-  const finalChapters = parsedChapters.map((c, idx) => ({
-    ...c,
-    order: idx,
-  }));
-
-  const fallbackTitle = filename ? filename.replace(/\.[^/.]+$/, '').trim() : '';
-  const finalBookTitle = bookTitle || fallbackTitle;
-  const finalDescription = bookDesc || preludeBlocks.join('\n\n').trim();
-
-  return {
-    title: finalBookTitle,
-    description: finalDescription || '',
-    coverUrl: coverUrl || '',
-    chapters: finalChapters,
-  };
-}
-
-/**
- * Main entry point — nhận File object
- */
 export async function parseNovelFile(file) {
-  if (file.name.endsWith('.txt')) {
-    const text = await file.text();
-    return parseTxtFile(text, file.name);
-  } else if (file.name.endsWith('.epub')) {
-    const buffer = await file.arrayBuffer();
-    return parseEpubFile(buffer, file.name);
-  }
-  throw new Error('Định dạng file không được hỗ trợ. Vui lòng dùng .txt hoặc .epub');
+  if (/\.txt$/i.test(file.name)) return parseTxtFile(await file.text(),file.name)
+  if (/\.epub$/i.test(file.name)) return parseEpubFile(await file.arrayBuffer(),file.name)
+  throw new Error('Định dạng file không được hỗ trợ. Vui lòng dùng .txt hoặc .epub')
 }
-
-export { resizeCoverImage, makeCoverThumb } from './coverImage.js';
