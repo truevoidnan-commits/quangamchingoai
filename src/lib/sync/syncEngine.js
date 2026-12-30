@@ -2131,7 +2131,9 @@ export async function performSync(supabase, {
     const heavyNovels = [];
     let pushedNovels = 0;
     let pulledNovels = 0;
-    let conflicts = 0;
+    // Count novels, not chapters. Preserve conflicts as the number resolved.
+    const detected = new Set();
+    const resolved = new Set();
     const duplicateSkipped = [];
     let localOnlySkipped = 0;
 
@@ -2324,6 +2326,7 @@ export async function performSync(supabase, {
 
         let choice = item.type === 'pull_master' ? 'cloud' : 'merge';
         if (item.type === 'conflict') {
+          detected.add(item.novelId);
           logSyncEvent({ level: 'warn', src: 'manual', evt: 'novel_conflict', novelId: item.novelId });
           if (typeof onConflictNovel === 'function') {
             const localChapters = await getChapters(item.novelId);
@@ -2336,6 +2339,7 @@ export async function performSync(supabase, {
               cloudChapterCount: item.cloudRow.chapter_count || 0,
             });
             if (!['merge', 'local', 'cloud'].includes(choice)) {
+              novelInspections.push({ errorIndex: errors.length, novelId: item.novelId, title: novelTitle });
               errors.push(`Truyện "${novelTitle}": Đã bỏ qua xung đột, chưa đồng bộ nội dung.`);
               continue;
             }
@@ -2346,7 +2350,7 @@ export async function performSync(supabase, {
           allowUpload: choice !== 'cloud',
           preferLocalOnTie: choice !== 'cloud',
         });
-        if (item.type === 'conflict' && result.success) conflicts++;
+        if (item.type === 'conflict' && result.success) resolved.add(item.novelId);
         if (result.uploaded) pushedNovels++;
         else pulledNovels++;
         newlyPulledNovels.push(item.novelId);
@@ -2356,6 +2360,7 @@ export async function performSync(supabase, {
         });
       } catch (err) {
         console.warn(`Lỗi khi xử lý truyện "${novelTitle}":`, err);
+        if (err.novelDiagnostic?.conflictCount > 0) detected.add(item.novelId);
         novelInspections.push({ errorIndex: errors.length, novelId: item.novelId, title: novelTitle,
           report: err.novelDiagnostic });
         errors.push(`Truyện "${novelTitle}": ${err.message || 'Lỗi không xác định'}`);
@@ -2445,7 +2450,9 @@ export async function performSync(supabase, {
       pulledNovels,
       progressPushed,
       progressPulled,
-      conflicts,
+      conflicts: resolved.size,
+      conflictsDetected: detected.size,
+      conflictsUnresolved: detected.size - resolved.size,
       duplicateSkipped,
       localOnlySkipped,
       errors,
