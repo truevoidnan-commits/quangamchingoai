@@ -1,7 +1,8 @@
 import { formatChapterTitle } from '../lib/chapterHeader';
-import { useState } from 'react';
+import { changedWords } from '../lib/sync/chapterDiff.js';
+import { useMemo, useState } from 'react';
 import { downloadOrShareBackupFile } from '../lib/backup/backupEngine.js';
-import { inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
+import { resyncNovel, inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
 import { previewNovelRecovery } from '../lib/sync/novelSyncDiagnostics.js';
 import styles from './SyncPage.module.css';
 
@@ -137,6 +138,40 @@ function ComparisonPreview({ comparison }) {
   );
 }
 
+function ComparedText({ text, other }) {
+  const runs = useMemo(() => changedWords(text, other), [text, other]);
+  return runs.map(({ value, changed, removed }, i) => changed
+    ? <span key={i}>{removed && <del>{removed}</del>}{value && <mark>{value}</mark>}</span>
+    : value);
+}
+
+const versions = { local:'Máy này', base:'Bản gốc', cloud:'Cloud' };
+function ChapterChoice({ row, initial, choose }) {
+  const [expanded, setExpanded] = useState(initial);
+  return (
+    <details open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
+      <summary>{formatChapterTitle(row.local.title)} <span>{versions[row.side] || 'Chưa chọn'}</span></summary>
+      {expanded && <div className={styles.versions}>
+        {Object.entries(versions).map(([side, name]) => {
+          const chapter = row[side];
+          const reference = side === 'base' ? row.local : row.base;
+          return <article key={side} data-selected={row.side === side}>
+            {side === 'base' ? <strong>Bản gốc đã xác minh</strong> :
+              <label><input type="radio" name={'version-'+row.id} checked={row.side === side}
+                onChange={() => choose(side)} /> Giữ bản {name}</label>}
+            <small>Thứ tự {chapter.order} · {chapter.isExtra ? chapter.extraLabel || 'Phiên ngoại' : 'Chính văn'}</small>
+            <div tabIndex={0} aria-label={name}>
+              <b>{side === 'base' ? chapter.title : <ComparedText text={chapter.title} other={reference.title} />}</b>
+              {'\n\n'}{side === 'base' ? chapter.content :
+                <ComparedText text={chapter.content} other={reference.content} />}
+            </div>
+          </article>;
+        })}
+      </div>}
+    </details>
+  );
+}
+
 export default function NovelSyncDiagnostic({ client, userId, novelId, title, report: previousReport }) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(null);
@@ -145,14 +180,19 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
   const [archive, setArchive] = useState(null);
   const [checksum, setChecksum] = useState('');
   const [historyError, setHistoryError] = useState('');
+  const [review, setReview] = useState(null);
+  const [message, setMessage] = useState('');
+  const [backedUp, setBackedUp] = useState(false);
   const active = report ?? previousReport;
 
   async function inspect(historyFile = null) {
     setLoading(true);
+    setReview(null);
+    setBackedUp(false);
     setHistoryError('');
     try {
       const history = historyFile ? await readNovelDiagnosticHistory(historyFile, checksum, novelId) : null;
-      setReport(await inspectNovelSync(client, userId, novelId, title, { compareBodies: true, history }));
+      setReport(await inspectNovelSync(client, userId, novelId, title, { compareBodies: true, history, onReview: setReview }));
     } catch (error) {
       setHistoryError(error.message || 'Không đọc được tệp lịch sử.');
     } finally {
@@ -160,7 +200,47 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
     }
   }
 
+  const current = review?.novelId === novelId && review?.userId === userId ? review : null;
+
+  async function backupConflict() {
+    if (!current || loading) return;
+    setLoading(true);
+    try {
+      const blob = new Blob([JSON.stringify({ novelId, title, chapters: current.rows })], { type: 'application/json' });
+      const saved = await downloadOrShareBackupFile(blob, 'ban-sao-chuong-xung-dot.json', {
+        title: 'Bản sao chương xung đột', text: 'Chứa nội dung riêng tư. Hãy lưu trên thiết bị.',
+      });
+      if (!saved?.downloaded && !saved?.shared) throw new Error('cancelled');
+      setMessage('');
+      setBackedUp(true);
+    } catch {
+      setMessage('Chưa lưu được bản sao. Vui lòng thử lại.');
+    } finally { setLoading(false); }
+  }
+
+  async function resolveEdits() {
+    if (!current || loading || !backedUp || !current.rows.every(r => r.side)) return;
+    if (!window.confirm('Đã lưu bản sao? Mỗi chương xung đột sẽ dùng toàn bộ bản đã chọn. Các thay đổi khác sẽ được đồng bộ theo quy tắc thông thường.')) return;
+    setLoading(true);
+    try {
+      const result = await resyncNovel(novelId, { supabase: client, resolution: current });
+      if (!result.success) throw new Error(result.error);
+      setMessage('Đã đồng bộ truyện. Kiểm tra lại trên thiết bị còn lại.');
+      setOpen(false);
+      setReport(null);
+    } catch (error) {
+      setMessage(error.message || 'Cần kiểm tra lại dữ liệu.');
+      setOpen(false);
+      setReport(null);
+    } finally {
+      setReview(null);
+      setLoading(false);
+    }
+  }
+
   async function toggle() {
+    setMessage('');
+    setReview(null);
     if (open) {
       setOpen(false);
       setReport(null);
@@ -193,6 +273,7 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
         disabled={loading} onClick={toggle}>
         {open ? 'Thu gọn chi tiết' : 'Xem chi tiết đồng bộ'}
       </button>
+      {message && <p role="status">{message}</p>}
       {open && (loading || !active ? <p role="status">Đang đọc dữ liệu chẩn đoán…</p> : (
         <div className={styles.novelDiagnosticBody}>
           <h3>{active.title}</h3>
@@ -208,7 +289,7 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
                 : 'Giữ nguyên nội dung local và bản Cloud đang công bố.'}</dd></div>
           </dl>
           {active.issue && <p role="status">{label(active.issue)}</p>}
-          {active.chapters.length > 0 && <details open={active.chapters.length <= 16}>
+          {active.chapters.length > 0 && <details open={!current && active.chapters.length <= 16}>
             <summary>Chi tiết xung đột ({active.chapters.length})</summary>
             <ol className={styles.novelDiagnosticChapters}>
             {active.chapters.map(chapter => (
@@ -223,6 +304,23 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
             ))}
             </ol>
           </details>}
+          {current && <section className={styles.review} aria-label="Xử lý xung đột từng chương">
+            <h4>Đối chiếu từng chương</h4>
+            <p>Chữ gạch ngang là phần đã bỏ, chữ tô vàng là phần mới so với bản gốc. Mỗi lựa chọn giữ toàn bộ chương, kể cả tiêu đề và thứ tự.</p>
+            {current.rows.map((row, index) => (
+              <ChapterChoice key={row.id} row={row} initial={index === 0}
+                choose={side => setReview({ ...current, rows: current.rows.map(r => r.id === row.id ? { ...r, side } : r) })} />
+            ))}
+            <footer>
+              <span>Đã chọn {current.rows.filter(r=>r.side).length}/{current.rows.length}</span>
+              <button type="button" className={styles.btnLogAction} onClick={backupConflict}>
+                {backedUp ? 'Tải lại bản sao' : 'Lưu bản sao các chương xung đột'}
+              </button>
+              <button type="button" className={styles.btnLogAction} onClick={resolveEdits}
+                disabled={!backedUp || !current.rows.every(r => r.side)}>Áp dụng lựa chọn và đồng bộ truyện</button>
+            </footer>
+            <p>{backedUp ? 'Kiểm tra tệp JSON đã lưu trước khi xác nhận.' : 'Cần lưu bản sao và chọn đủ các chương trước khi áp dụng.'}</p>
+          </section>}
           {active.comparison && <>
             <details open={Boolean(archive) || undefined}>
               <summary>Đối chiếu tệp lịch sử</summary>

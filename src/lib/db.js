@@ -196,7 +196,7 @@ export async function applySyncedNovelContent(novelId, before, chapters, deleted
 }
 
 export async function acknowledgeSyncedNovelContent(novelId, appliedChapters, before) {
-  if (!before.deletions.length && !before.edits.length) return true;
+  const pending = before.deletions.length || before.edits.length;
   const db = await getDB();
   const tx = db.transaction(['novels', 'chapters'], 'readwrite');
   const novels = tx.objectStore('novels');
@@ -205,13 +205,14 @@ export async function acknowledgeSyncedNovelContent(novelId, appliedChapters, be
     tx.objectStore('chapters').index('novelId_order').getAll(IDBKeyRange.bound([novelId, -Infinity], [novelId, Infinity])),
   ]);
   const byId = new Map(appliedChapters.map(chapter => [chapter.id, chapter]));
-  if (!novel || current.length !== byId.size ||
+  if ((!novel && (pending || before.exists)) || current.length !== byId.size ||
       current.some(chapter => JSON.stringify(chapter) !== JSON.stringify(byId.get(chapter.id))) ||
-      JSON.stringify(novel.chapterDeletions || []) !== JSON.stringify(before.deletions) ||
-      JSON.stringify(novel.chapterEdits || []) !== JSON.stringify(before.edits)) {
+      JSON.stringify(novel?.chapterDeletions || []) !== JSON.stringify(before.deletions) ||
+      JSON.stringify(novel?.chapterEdits || []) !== JSON.stringify(before.edits)) {
     await tx.done;
     return false;
   }
+  if (!pending) { await tx.done; return true; }
   delete novel.chapterDeletions;
   delete novel.chapterEdits;
   await novels.put(novel);
@@ -252,12 +253,21 @@ export async function saveChapter(chapter, options = {}) {
 export async function saveChaptersBulk(chapters, options = {}) {
   const db = await getDB();
   const tx = db.transaction('chapters', 'readwrite');
+  if (options.expectedChapters) {
+    // Global Replace prepared its snapshot before this transaction. A sync
+    // or another tab may have changed a target while the backup was saved.
+    const current = await Promise.all(chapters.map(ch => tx.store.get(ch.id)));
+    if (current.some((ch,i) => JSON.stringify(ch) !== JSON.stringify(options.expectedChapters.get(chapters[i].id)))) {
+      await tx.done;
+      throw new Error('Chương đã thay đổi trong lúc sao lưu. Hãy tìm kiếm và thay thế lại.');
+    }
+  }
   await Promise.all(chapters.map(ch => tx.store.put(ch)));
   await tx.done;
   if (!options?.skipDirty && Array.isArray(chapters) && chapters.length > 0) {
     const novelIds = new Set(chapters.map(c => c?.novelId).filter(Boolean));
     const now = Date.now();
-    novelIds.forEach(nId => markNovelDirty(nId, now, 'bulk_add'));
+    novelIds.forEach(nId => markNovelDirty(nId, now, 'bulk_add', { userEdit: Boolean(options.expectedChapters) }));
   }
 }
 
@@ -500,7 +510,7 @@ export async function replaceTextInNovel(novelId, searchText, replaceText = '', 
     snapshotId = snap.id;
 
     // 2. Atomic write of all modified chapters in IndexedDB - ONLY executed after snapshot is verified!
-    await saveChaptersBulk(modifiedChapters);
+    await saveChaptersBulk(modifiedChapters, { expectedChapters: new Map(chapters.map(ch => [ch.id, ch])) });
   }
 
   return {

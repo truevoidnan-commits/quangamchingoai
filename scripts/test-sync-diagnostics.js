@@ -7,6 +7,7 @@
  */
 
 import assert from 'assert';
+import { mockPublishNovelContent } from './fixtures/novel-content-rpc.mjs';
 
 // -------------------------------------------------------------
 // 1. Mock LocalStorage in Node.js
@@ -279,6 +280,23 @@ class MockDiagnosticsSupabaseClient {
     };
   }
 
+  async rpc(name, params) {
+    if (name === 'sync_cultivation_occ') {
+      const rev = (this.tables.cultivation.get(this.userId)?.rev || 0) + 1;
+      if (params.p_expected_rev !== rev - 1) return { data: { status:'CONFLICT', rev:rev-1 } };
+      const row = { user_id:this.userId, rev, state:params.p_state, updated_at:params.p_updated_at };
+      await this.from('cultivation').upsert(row);
+      return { data: { status:'SUCCESS', rev, updated_at:row.updated_at } };
+    }
+    assert.strictEqual(name, 'publish_novel_content');
+    const key = id => this.userId + ':' + id;
+    return mockPublishNovelContent(params, {
+      actor: this.userId, find: id => this.tables.novels.get(key(id)),
+      save: (id, value) => this.tables.novels.set(key(id), value),
+      hasObject: path => this.storageBuckets.novels.has(path),
+    });
+  }
+
   from(tableName) {
     const self = this;
     const table = self.tables[tableName] || new Map();
@@ -438,7 +456,7 @@ async function runDiagnosticsTests() {
     addToLibrary({ id: 'heavy_nov_1', title: 'Truyện Nặng Số 1', updatedAt: 1000 });
     const heavyChapters = Array.from({ length: 10 }, (_, i) => ({
       id: `ch_${i + 1}`,
-      novelId: 'heavy_nov_1',
+      novelId: 'heavy_nov_1', order: i,
       title: `Chương ${i + 1}`,
       content: 'Nội dung rất dài '.repeat(100),
     }));
@@ -498,13 +516,13 @@ async function runDiagnosticsTests() {
     // Truyện A: 20 chương (lớn)
     await saveNovel({ id: 'nov_large', title: 'Truyện Lớn', chapterCount: 20, updatedAt: 1000 });
     addToLibrary({ id: 'nov_large', title: 'Truyện Lớn', chapterCount: 20, updatedAt: 1000 });
-    await saveChaptersBulk(Array.from({ length: 20 }, (_, i) => ({ id: `ch_l_${i}`, novelId: 'nov_large', title: `Chương ${i}` })));
+    await saveChaptersBulk(Array.from({ length: 20 }, (_, i) => ({ id: `ch_l_${i}`, novelId: 'nov_large', order: i, content: 'Text '+i, title: `Chương ${i}` })));
     markNovelDirty('nov_large');
 
     // Truyện B: 2 chương (nhỏ)
     await saveNovel({ id: 'nov_small', title: 'Truyện Nhỏ', chapterCount: 2, updatedAt: 1000 });
     addToLibrary({ id: 'nov_small', title: 'Truyện Nhỏ', chapterCount: 2, updatedAt: 1000 });
-    await saveChaptersBulk(Array.from({ length: 2 }, (_, i) => ({ id: `ch_s_${i}`, novelId: 'nov_small', title: `Chương ${i}` })));
+    await saveChaptersBulk(Array.from({ length: 2 }, (_, i) => ({ id: `ch_s_${i}`, novelId: 'nov_small', order: i, content: 'Text '+i, title: `Chương ${i}` })));
     markNovelDirty('nov_small');
 
     saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0 }, lastSyncedAt: 0 });
@@ -577,7 +595,7 @@ async function runDiagnosticsTests() {
     const client = new MockDiagnosticsSupabaseClient('user_pull_supp_test');
 
     // Cloud có truyện nov_cloud_new
-    const chapters = [{ id: 'ch_c1', novelId: 'nov_cloud_new', title: 'Chương 1' }];
+    const chapters = [{ id: 'ch_c1', novelId: 'nov_cloud_new', order: 0, content: 'Demo', title: 'Chương 1' }];
     const { blob, ext } = await compressChapters(JSON.stringify(chapters));
     const contentPath = `user_pull_supp_test/nov_cloud_new${ext}`;
     client.storageBuckets.novels.set(contentPath, blob);
@@ -635,14 +653,18 @@ async function runDiagnosticsTests() {
     client.throwStorageUploadOnNovelId = 'nov_will_fail';
     await saveNovel({ id: 'nov_will_fail', title: 'Truyện Sẽ Lỗi', chapterCount: 1, updatedAt: 1000 });
     addToLibrary({ id: 'nov_will_fail', title: 'Truyện Sẽ Lỗi', chapterCount: 1, updatedAt: 1000 });
-    await saveChaptersBulk([{ id: 'ch_fail', novelId: 'nov_will_fail', title: 'Chương 1' }]);
+    await saveChaptersBulk([{ id: 'ch_fail', novelId: 'nov_will_fail', order: 0, content: 'Body', title: 'Chương 1' }]);
     markNovelDirty('nov_will_fail');
 
     // Tu vi cục bộ mới hơn cloud
     const localCult = { realm: 'Kim Đan Tầng 1', totalExp: 10000, _rev: 8 };
     global.localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(localCult));
 
-    saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 5 }, lastSyncedAt: 1000 });
+    // OCC increments the committed Cloud revision, independently of the local sequence.
+    client.tables.cultivation.set('user_err_test', {
+      user_id:'user_err_test', rev:7, state:{ ...localCult, totalExp:9000, _rev:7 }, updated_at:1000,
+    });
+    await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 7, lastSyncedLocalSeq: 7 }, lastSyncedAt: 1000 });
 
     const res = await performSync(client, { mode: 'normal' });
     assert.strictEqual(res.success, false, 'Đồng bộ phải trả về false khi có truyện lỗi');

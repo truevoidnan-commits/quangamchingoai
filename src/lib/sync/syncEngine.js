@@ -8,6 +8,7 @@ import {
 import { setSyncStatus } from './autoSync.js';
 import { notifyOtherDevices } from './realtimeSignal.js';
 import { supabase } from '../supabaseClient.js';
+import { combineText, sameStructure, validateResolution } from './chapterTextMerge.js';
 import { mergeChapterSets } from './chapterMerge.js';
 import { NovelSnapshotError, snapshotDownloadFailure, createNovelSyncDiagnostic, addNovelContentComparison } from './novelSyncDiagnostics.js';
 
@@ -1224,7 +1225,7 @@ function sameChapterText(first, second) {
     normalized(first.content) === normalized(second.content);
 }
 
-async function reconcileChapterDeletions(local, cloud, dirty, conflicts) {
+async function reconcileChapterDeletions(local, cloud, dirty, conflicts, getBase) {
   if (!local.deletions.length && dirty?.reason === 'chapter_delete') {
     throw new NovelSnapshotError('missing_deletion_id', 'Thiếu định danh của chương đã xóa trước khi đồng bộ.');
   }
@@ -1243,7 +1244,11 @@ async function reconcileChapterDeletions(local, cloud, dirty, conflicts) {
   }
   for (const [id, hash] of deleted) {
     for (const chapter of [localById.get(id), cloudById.get(id)]) {
-      if (chapter && await chapterFingerprint(chapter) !== hash) {
+      if (!chapter) continue;
+      // The existing tombstone fingerprint omits order and extra labels.
+      // Do not delete a surviving structural edit relative to a verified base.
+      const original = (await getBase()).chapters?.get(id);
+      if ((original && !sameStructure(original, chapter)) || await chapterFingerprint(chapter) !== hash) {
         conflicts.set(id, 'delete');
       }
     }
@@ -1270,6 +1275,19 @@ function reconcileChapterText(local, cloudById, base, conflicts) {
   return local.map(chapter => {
     const remote = cloudById.get(chapter.id);
     if (!remote) return chapter;
+    const common = base?.get(chapter.id);
+    if (!sameStructure(chapter, remote)) {
+      // Order and extra labels must not be overwritten by a text-only edit.
+      if (common && (sameStructure(chapter, common) || sameStructure(remote, common))) {
+        const structure = sameStructure(chapter, common) ? remote : chapter;
+        const align = value => ({ ...value, order: structure.order,
+          isExtra: structure.isExtra, extraLabel: structure.extraLabel });
+        const merged = combineText(align(common), align(chapter), align(remote));
+        if (merged) return merged;
+      }
+      conflicts.set(chapter.id, common ? 'edit' : 'unknown');
+      return chapter;
+    }
     // Keep the published spelling/line endings for equivalent text.
     if (sameChapterText(chapter, remote)) {
       if (chapter.title !== remote.title || chapter.content !== remote.content) return remote;
@@ -1277,9 +1295,10 @@ function reconcileChapterText(local, cloudById, base, conflicts) {
       if ((Number(remote.updatedAt) || 0) > (Number(chapter.updatedAt) || 0)) equivalent.updatedAt = remote.updatedAt;
       return equivalent;
     }
-    const common = base?.get(chapter.id);
     if (sameChapterText(chapter, common)) return remote;
     if (sameChapterText(remote, common)) return chapter;
+    const combined = combineText(common, chapter, remote);
+    if (combined) return combined;
     conflicts.set(chapter.id, common ? 'edit' : 'unknown');
     return chapter;
   });
@@ -1313,21 +1332,30 @@ function independentCloudChapters(local, cloud, base, conflicts) {
   return additions;
 }
 
-async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie) {
+async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie, review) {
   const localIds = new Set(local.chapters.map(chapter => chapter.id));
   if (['unknown', 'backup_restore', 'snapshot_restore'].includes(dirty?.reason) && !local.deletions.length &&
       cloud.chapters.some(chapter => !localIds.has(chapter.id))) {
     throw new NovelSnapshotError('ambiguous_deletion', 'Không đủ thông tin để phân biệt chương thiếu và chương đã xóa trên máy.');
   }
   const conflicts = new Map();
-  const deletions = await reconcileChapterDeletions(local, cloud, dirty, conflicts);
+  const deletions = await reconcileChapterDeletions(local, cloud, dirty, conflicts, getBase);
   const retained = cloud.chapters.filter(chapter => !deletions.has(chapter.id));
   const localRetained = local.chapters.filter(chapter => !deletions.has(chapter.id));
   const cloudById = new Map(cloud.chapters.map(chapter => [chapter.id, chapter]));
   const needsBase = localRetained.some(chapter =>
-    cloudById.has(chapter.id) && !sameChapterText(chapter, cloudById.get(chapter.id)));
+    cloudById.has(chapter.id) && (!sameChapterText(chapter, cloudById.get(chapter.id)) ||
+      !sameStructure(chapter, cloudById.get(chapter.id))));
   const base = needsBase ? await getBase() : null;
   const reconciled = reconcileChapterText(localRetained, cloudById, base?.chapters, conflicts);
+  if (review) {
+    const { plan, userId, lastPath, cloudPath } = review;
+    const choices = validateResolution(plan, userId, novelId, lastPath, cloudPath, localRetained, cloudById, conflicts);
+    for (const [index, chapter] of reconciled.entries()) {
+      if (choices.get(chapter.id) === 'cloud') reconciled[index] = cloudById.get(chapter.id);
+    }
+    conflicts.clear();
+  }
   const reconciledById = new Map(reconciled.map(chapter => [chapter.id, chapter]));
   const result = mergeChapterSets(
     reconciled, retained.map(chapter => reconciledById.get(chapter.id) ?? chapter), { preferLocalOnTie },
@@ -1354,7 +1382,7 @@ export async function readNovelDiagnosticHistory(file, expectedHash, novelId) {
   return { sha256: checksum, chapters: new Map(chapters.map(chapter => [chapter.id, chapter])) };
 }
 
-export async function inspectNovelSync(client, userId, novelId, title, { history, compareBodies = false } = {}) {
+export async function inspectNovelSync(client, userId, novelId, title, { history, compareBodies = false, onReview } = {}) {
   const details = { novelId, title };
   try {
     const lastPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
@@ -1395,6 +1423,18 @@ export async function inspectNovelSync(client, userId, novelId, title, { history
         JSON.stringify(details.local) !== JSON.stringify(localAfter)) {
       return createNovelSyncDiagnostic({ ...details, issue: 'snapshot_changed' });
     }
+    // Keep raw chapter bodies out of diagnostics, logs and JSON exports.
+    if (onReview && !report.issue && details.base.status === 'verified' &&
+        conflicts?.size && [...conflicts.values()].every(reason => reason === 'edit')) {
+      const remote = new Map(details.cloud.chapters.map(c => [c.id, c]));
+      const rows = details.local.chapters.filter(c => conflicts.has(c.id)).map(c => ({
+        id: c.id, local: c, cloud: remote.get(c.id), base: details.base.chapters.get(c.id),
+      }));
+      if (rows.length === conflicts.size && rows.every(r => r.cloud && r.base))
+        onReview({ userId, novelId,
+          localDigest: await sha256(new TextEncoder().encode(JSON.stringify(details.local))),
+          basePath: lastPath, cloudPath: details.cloudRow.content_path, rows });
+    }
     return comparison;
   } catch (error) {
     return createNovelSyncDiagnostic({ ...details,
@@ -1402,7 +1442,7 @@ export async function inspectNovelSync(client, userId, novelId, title, { history
   }
 }
 
-async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, chapters, deletions) {
+async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, chapters, deletions, beforePublish) {
   const payload = deletions.size ? { format: 1, chapters, deletions: [...deletions] } : chapters;
   const { blob, ext, contentType } = await compressChapters(JSON.stringify(payload));
   if (blob.size > MAX_FILE_SIZE) throw new Error('Dung lượng nội dung truyện vượt quá 45MB.');
@@ -1418,6 +1458,8 @@ async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, 
   await downloadVerifiedNovelContent(client, userId, { id: novelId, ...version });
   refreshSyncLock();
 
+  // Uploading a verified object can take seconds. Recheck before moving the live pointer.
+  await beforePublish();
   const { data, error } = await client.rpc('publish_novel_content', {
     p_novel_id: novelId,
     p_expected_path: cloudRow?.content_path ?? null,
@@ -1441,8 +1483,16 @@ async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, 
 }
 
 async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
-  newNovel = null, allowUpload = true, preferLocalOnTie = true,
+  newNovel = null, allowUpload = true, preferLocalOnTie = true, resolution = null,
 } = {}) {
+  async function checkAccount() {
+    const auth = client.auth;
+    const actor = resolution || !auth.getSession
+      ? (await auth.getUser()).data?.user
+      : (await auth.getSession()).data?.session?.user;
+    if (actor?.id !== userId) throw new Error('Tài khoản đã đổi. Hãy mở lại chi tiết đồng bộ.');
+  }
+  await checkAccount();
   const currentLedger = ledger || await getLatestSyncLedger(userId);
   const lastPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
   const previousConflict = await getLatestNovelConflictWarning(userId, novelId);
@@ -1463,12 +1513,17 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
     refreshSyncLock();
     const getBase = async () => (base ??= await verifiedChapterBase(client, userId, novelId, lastPath, cloudRow, cloud));
     const { merged, addedFromCloud, addedFromLocal, conflicts, deletions, retained, localRetained, cloudById } =
-      await analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie);
+      await analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie,
+        resolution && { plan: resolution, userId, lastPath, cloudPath: cloudRow?.content_path });
+    if (resolution?.localDigest && resolution.localDigest !== await sha256(new TextEncoder().encode(JSON.stringify(local))))
+      throw new Error('Dữ liệu đã thay đổi. Hãy đối chiếu lại.');
+    if (resolution && conflicts.size) throw new Error('Có xung đột khác. Hãy kiểm tra lại.');
     if (conflicts.size) {
       await getBase();
       if (!sameContentVersion(cloudRow, await fetchNovelContentRow(client, userId, novelId))) continue;
       const additions = independentCloudChapters(local.chapters, retained, base.chapters, conflicts);
       if (additions.length) {
+        await checkAccount();
         if (!await applySyncedNovelContent(novelId, local, additions, [], { partial: true })) {
           throw new Error('Nội dung truyện trên máy đã thay đổi trong lúc đồng bộ.');
         }
@@ -1477,7 +1532,7 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       }
       const includes = kind => [...conflicts.values()].includes(kind);
       const detail = includes('delete') ? 'Xung đột giữa sửa và xóa chương.' :
-        includes('edit') ? 'Hai thiết bị đã sửa cùng một chương. Bản sửa trên máy vẫn còn nguyên.' :
+        includes('edit') ? 'Hai thiết bị đã sửa cùng một chương, chưa thể tự gộp. Mở chi tiết để đối chiếu từng chương.' :
           includes('unknown') ? 'Không xác minh được bản gốc cho chương có nội dung khác nhau. Bản trên máy vẫn còn nguyên.' :
             'Chương trùng nội dung có định danh khác nhau. Không thể gộp an toàn.';
       const error = new Error(detail + (additions.length ?
@@ -1490,17 +1545,32 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       });
       throw error;
     }
+    const checkSnapshot = async (published = false) => {
+      await checkAccount();
+      const [latestLedger, latestLocal] = await Promise.all([
+        getLatestSyncLedger(userId), getNovelContentSnapshot(novelId),
+      ]);
+      const latestDirty = getDirtyNovels()[novelId];
+      if (latestLedger.novels?.[novelId]?.lastSyncedContentPath !== lastPath ||
+          latestDirty?.t !== dirty?.t || latestDirty?.reason !== dirty?.reason ||
+          JSON.stringify(latestLocal) !== JSON.stringify(local))
+        throw new Error(published
+          ? 'Cloud đã nhận phiên bản trước. Máy này có thay đổi mới, cần đối chiếu lại.'
+          : 'Nội dung hoặc phiên bản đồng bộ đã đổi. Bản mới chưa được công bố. Hãy thử lại.');
+    };
+    await checkSnapshot();
     const changed = !cloudRow || deletions.size !== cloud.deletions.size || merged.length !== cloud.chapters.length ||
       merged.some(chapter => !cloudById.has(chapter.id) || !sameChapter(chapter, cloudById.get(chapter.id)));
     let published;
     if (changed) {
       if (!allowUpload) throw new Error('Còn thay đổi nội dung local chưa được công bố.');
-      published = await publishNovelContent(client, userId, novelId, cloudRow, newNovel, merged, deletions);
+      published = await publishNovelContent(client, userId, novelId, cloudRow, newNovel, merged, deletions, checkSnapshot);
       if (!published) continue;
     } else if (!sameContentVersion(cloudRow, await fetchNovelContentRow(client, userId, novelId))) {
       continue;
     }
 
+    await checkSnapshot(Boolean(published));
     const deletedIds = local.chapters.filter(chapter => deletions.has(chapter.id)).map(chapter => chapter.id);
     const localById = new Map(localRetained.map(chapter => [chapter.id, chapter]));
     const localMerged = merged.map(chapter => {
@@ -1515,15 +1585,18 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
     if (dirty?.t !== currentDirty?.t || dirty?.reason !== currentDirty?.reason) {
       throw new Error('Có thay đổi mới trên máy trong lúc đồng bộ.');
     }
+    await checkAccount();
     const version = published || cloudRow;
     const record = published ? recordContentPushed : recordContentPulled;
     record(currentLedger, novelId, version.content_updated_at);
     currentLedger.novels[novelId].lastSyncedContentPath = version.content_path ?? null;
     if (!cloudRow) currentLedger.novels[novelId].lastSyncedMetaAt = newNovel.updated_at;
     await saveSyncLedger(currentLedger, userId);
+    await checkAccount();
     if (!await acknowledgeSyncedNovelContent(novelId, localMerged, local)) {
       throw new Error('Nội dung truyện trên máy đã thay đổi trước khi xác nhận đồng bộ.');
     }
+    await checkAccount();
     const savedDirty = getDirtyNovels()[novelId];
     if (dirty?.t !== savedDirty?.t || dirty?.reason !== savedDirty?.reason) {
       throw new Error('Có thay đổi mới trên máy trong lúc lưu sổ đồng bộ.');
@@ -1604,6 +1677,7 @@ export async function resyncNovel(novelId, options = {}) {
     const cloudRow = await fetchNovelContentRow(client, userId, novelId);
     const ledger = await getLatestSyncLedger(userId);
 
+    if (options.resolution && !cloudRow) throw new Error('Không còn bản Cloud để đối chiếu.');
     // 2. Nếu Cloud chưa có truyện này -> Đẩy từ local lên
     if (!cloudRow) {
       const localItem = getLibrary({ includeHidden: true }).find(item => item.id === novelId);
@@ -1625,7 +1699,8 @@ export async function resyncNovel(novelId, options = {}) {
 
     // 3. Nếu Cloud đã có -> Hợp nhất nội dung qua mergeNovelWithCloud
     refreshSyncLock();
-    const mergeRes = await mergeNovelWithCloud(client, userId, novelId, cloudRow, ledger);
+    const mergeRes = await mergeNovelWithCloud(client, userId, novelId, cloudRow, ledger,
+      { resolution: options.resolution });
 
     if (mergeRes.uploaded) notifyOtherDevices(['content', 'library']);
 
@@ -2056,7 +2131,9 @@ export async function performSync(supabase, {
     const heavyNovels = [];
     let pushedNovels = 0;
     let pulledNovels = 0;
-    let conflicts = 0;
+    // Count novels, not chapters. Preserve conflicts as the number resolved.
+    const detected = new Set();
+    const resolved = new Set();
     const duplicateSkipped = [];
     let localOnlySkipped = 0;
 
@@ -2249,6 +2326,7 @@ export async function performSync(supabase, {
 
         let choice = item.type === 'pull_master' ? 'cloud' : 'merge';
         if (item.type === 'conflict') {
+          detected.add(item.novelId);
           logSyncEvent({ level: 'warn', src: 'manual', evt: 'novel_conflict', novelId: item.novelId });
           if (typeof onConflictNovel === 'function') {
             const localChapters = await getChapters(item.novelId);
@@ -2261,6 +2339,7 @@ export async function performSync(supabase, {
               cloudChapterCount: item.cloudRow.chapter_count || 0,
             });
             if (!['merge', 'local', 'cloud'].includes(choice)) {
+              novelInspections.push({ errorIndex: errors.length, novelId: item.novelId, title: novelTitle });
               errors.push(`Truyện "${novelTitle}": Đã bỏ qua xung đột, chưa đồng bộ nội dung.`);
               continue;
             }
@@ -2271,7 +2350,7 @@ export async function performSync(supabase, {
           allowUpload: choice !== 'cloud',
           preferLocalOnTie: choice !== 'cloud',
         });
-        if (item.type === 'conflict' && result.success) conflicts++;
+        if (item.type === 'conflict' && result.success) resolved.add(item.novelId);
         if (result.uploaded) pushedNovels++;
         else pulledNovels++;
         newlyPulledNovels.push(item.novelId);
@@ -2281,6 +2360,7 @@ export async function performSync(supabase, {
         });
       } catch (err) {
         console.warn(`Lỗi khi xử lý truyện "${novelTitle}":`, err);
+        if (err.novelDiagnostic?.conflictCount > 0) detected.add(item.novelId);
         novelInspections.push({ errorIndex: errors.length, novelId: item.novelId, title: novelTitle,
           report: err.novelDiagnostic });
         errors.push(`Truyện "${novelTitle}": ${err.message || 'Lỗi không xác định'}`);
@@ -2370,7 +2450,9 @@ export async function performSync(supabase, {
       pulledNovels,
       progressPushed,
       progressPulled,
-      conflicts,
+      conflicts: resolved.size,
+      conflictsDetected: detected.size,
+      conflictsUnresolved: detected.size - resolved.size,
       duplicateSkipped,
       localOnlySkipped,
       errors,
