@@ -1,7 +1,7 @@
 import { formatChapterTitle } from '../lib/chapterHeader';
 import { useState } from 'react';
 import { downloadOrShareBackupFile } from '../lib/backup/backupEngine.js';
-import { inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
+import { resyncNovel, inspectNovelSync, readNovelDiagnosticHistory } from '../lib/sync/syncEngine.js';
 import { previewNovelRecovery } from '../lib/sync/novelSyncDiagnostics.js';
 import styles from './SyncPage.module.css';
 
@@ -137,6 +137,13 @@ function ComparisonPreview({ comparison }) {
   );
 }
 
+function ComparedText({ text, other }) {
+  let start = 0, end = text.length, tail = other.length;
+  while (start < end && start < tail && text[start] === other[start]) start++;
+  while (end > start && tail > start && text[end - 1] === other[tail - 1]) { end--; tail--; }
+  return <>{text.slice(0, start)}<mark>{text.slice(start, end)}</mark>{text.slice(end)}</>;
+}
+
 export default function NovelSyncDiagnostic({ client, userId, novelId, title, report: previousReport }) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(null);
@@ -145,14 +152,19 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
   const [archive, setArchive] = useState(null);
   const [checksum, setChecksum] = useState('');
   const [historyError, setHistoryError] = useState('');
+  const [review, setReview] = useState(null);
+  const [message, setMessage] = useState('');
+  const [backedUp, setBackedUp] = useState(false);
   const active = report ?? previousReport;
 
   async function inspect(historyFile = null) {
     setLoading(true);
+    setReview(null);
+    setBackedUp(false);
     setHistoryError('');
     try {
       const history = historyFile ? await readNovelDiagnosticHistory(historyFile, checksum, novelId) : null;
-      setReport(await inspectNovelSync(client, userId, novelId, title, { compareBodies: true, history }));
+      setReport(await inspectNovelSync(client, userId, novelId, title, { compareBodies: true, history, onReview: setReview }));
     } catch (error) {
       setHistoryError(error.message || 'Không đọc được tệp lịch sử.');
     } finally {
@@ -160,7 +172,47 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
     }
   }
 
+  const current = review?.novelId === novelId && review?.userId === userId ? review : null;
+
+  async function backupConflict() {
+    if (!current || loading) return;
+    setLoading(true);
+    try {
+      const blob = new Blob([JSON.stringify({ novelId, title, chapters: current.rows })], { type: 'application/json' });
+      const saved = await downloadOrShareBackupFile(blob, 'ban-sao-chuong-xung-dot.json', {
+        title: 'Bản sao chương xung đột', text: 'Chứa nội dung riêng tư. Hãy lưu trên thiết bị.',
+      });
+      if (!saved?.downloaded && !saved?.shared) throw new Error('cancelled');
+      setMessage('');
+      setBackedUp(true);
+    } catch {
+      setMessage('Chưa lưu được bản sao. Vui lòng thử lại.');
+    } finally { setLoading(false); }
+  }
+
+  async function resolveEdits() {
+    if (!current || loading || !backedUp || !current.rows.every(r => r.side)) return;
+    if (!window.confirm('Đã lưu bản sao? Mỗi chương xung đột sẽ dùng toàn bộ bản đã chọn. Các thay đổi khác sẽ được đồng bộ theo quy tắc thông thường.')) return;
+    setLoading(true);
+    try {
+      const result = await resyncNovel(novelId, { supabase: client, resolution: current });
+      if (!result.success) throw new Error(result.error);
+      setMessage('Đã đồng bộ truyện. Kiểm tra lại trên thiết bị còn lại.');
+      setOpen(false);
+      setReport(null);
+    } catch (error) {
+      setMessage(error.message || 'Cần kiểm tra lại dữ liệu.');
+      setOpen(false);
+      setReport(null);
+    } finally {
+      setReview(null);
+      setLoading(false);
+    }
+  }
+
   async function toggle() {
+    setMessage('');
+    setReview(null);
     if (open) {
       setOpen(false);
       setReport(null);
@@ -193,6 +245,7 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
         disabled={loading} onClick={toggle}>
         {open ? 'Thu gọn chi tiết' : 'Xem chi tiết đồng bộ'}
       </button>
+      {message && <p role="status">{message}</p>}
       {open && (loading || !active ? <p role="status">Đang đọc dữ liệu chẩn đoán…</p> : (
         <div className={styles.novelDiagnosticBody}>
           <h3>{active.title}</h3>
@@ -223,6 +276,34 @@ export default function NovelSyncDiagnostic({ client, userId, novelId, title, re
             ))}
             </ol>
           </details>}
+          {current && <section aria-label="Xử lý xung đột từng chương">
+            <h4>Chọn bản cho từng chương xung đột</h4>
+            <p>Vùng tô màu trải từ khác biệt đầu đến cuối. Lựa chọn áp dụng cho cả chương. Nếu cần giữ câu từ cả hai bên, hãy lưu bản sao trước khi sửa.</p>
+            {current.rows.map(row => (
+              <details key={row.id} open={current.rows.length === 1 || undefined}>
+                <summary>{row.local.title} · {row.side === 'cloud' ? 'Cloud' : row.side === 'local' ? 'Máy này' : 'Chưa chọn'}</summary>
+                <div className={styles.novelDiagnosticGrid}>
+                  {['local','cloud'].map(side => (
+                    <div key={side} style={{ minWidth: 0 }}>
+                      <label><input type="radio" checked={row.side === side}
+                        onChange={() => setReview({ ...current, rows: current.rows.map(r => r.id === row.id ? { ...r, side } : r) })} />
+                        {side === 'local' ? 'Giữ bản máy này' : 'Giữ bản Cloud'}</label>
+                      <p>{row[side].title}</p>
+                      <div tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '18rem', overflow: 'auto' }}>
+                        <ComparedText text={row[side].content} other={row[side === 'local' ? 'cloud' : 'local'].content} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <details><summary>Xem bản gốc</summary>
+                  <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.base.title}{'\n'}{row.base.content}</p>
+                </details>
+              </details>
+            ))}
+            <button type="button" className={styles.btnLogAction} onClick={backupConflict}>Lưu bản sao các chương xung đột</button>
+            <button type="button" className={styles.btnLogAction} onClick={resolveEdits}
+              disabled={!backedUp || !current.rows.every(r => r.side)}>Áp dụng lựa chọn và đồng bộ truyện</button>
+          </section>}
           {active.comparison && <>
             <details open={Boolean(archive) || undefined}>
               <summary>Đối chiếu tệp lịch sử</summary>
