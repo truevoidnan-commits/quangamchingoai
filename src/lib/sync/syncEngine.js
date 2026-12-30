@@ -8,6 +8,7 @@ import {
 import { setSyncStatus } from './autoSync.js';
 import { notifyOtherDevices } from './realtimeSignal.js';
 import { supabase } from '../supabaseClient.js';
+import { combineText, validateResolution } from './chapterTextMerge.js';
 import { mergeChapterSets } from './chapterMerge.js';
 import { NovelSnapshotError, snapshotDownloadFailure, createNovelSyncDiagnostic, addNovelContentComparison } from './novelSyncDiagnostics.js';
 
@@ -1280,6 +1281,8 @@ function reconcileChapterText(local, cloudById, base, conflicts) {
     const common = base?.get(chapter.id);
     if (sameChapterText(chapter, common)) return remote;
     if (sameChapterText(remote, common)) return chapter;
+    const combined = combineText(common, chapter, remote);
+    if (combined) return combined;
     conflicts.set(chapter.id, common ? 'edit' : 'unknown');
     return chapter;
   });
@@ -1313,7 +1316,7 @@ function independentCloudChapters(local, cloud, base, conflicts) {
   return additions;
 }
 
-async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie) {
+async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie, review) {
   const localIds = new Set(local.chapters.map(chapter => chapter.id));
   if (['unknown', 'backup_restore', 'snapshot_restore'].includes(dirty?.reason) && !local.deletions.length &&
       cloud.chapters.some(chapter => !localIds.has(chapter.id))) {
@@ -1328,6 +1331,14 @@ async function analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLo
     cloudById.has(chapter.id) && !sameChapterText(chapter, cloudById.get(chapter.id)));
   const base = needsBase ? await getBase() : null;
   const reconciled = reconcileChapterText(localRetained, cloudById, base?.chapters, conflicts);
+  if (review) {
+    const { plan, userId, lastPath, cloudPath } = review;
+    const choices = validateResolution(plan, userId, novelId, lastPath, cloudPath, localRetained, cloudById, conflicts);
+    for (const [index, chapter] of reconciled.entries()) {
+      if (choices.get(chapter.id) === 'cloud') reconciled[index] = cloudById.get(chapter.id);
+    }
+    conflicts.clear();
+  }
   const reconciledById = new Map(reconciled.map(chapter => [chapter.id, chapter]));
   const result = mergeChapterSets(
     reconciled, retained.map(chapter => reconciledById.get(chapter.id) ?? chapter), { preferLocalOnTie },
@@ -1354,7 +1365,7 @@ export async function readNovelDiagnosticHistory(file, expectedHash, novelId) {
   return { sha256: checksum, chapters: new Map(chapters.map(chapter => [chapter.id, chapter])) };
 }
 
-export async function inspectNovelSync(client, userId, novelId, title, { history, compareBodies = false } = {}) {
+export async function inspectNovelSync(client, userId, novelId, title, { history, compareBodies = false, onReview } = {}) {
   const details = { novelId, title };
   try {
     const lastPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
@@ -1394,6 +1405,16 @@ export async function inspectNovelSync(client, userId, novelId, title, { history
         dirty?.t !== currentDirty?.t || dirty?.reason !== currentDirty?.reason ||
         JSON.stringify(details.local) !== JSON.stringify(localAfter)) {
       return createNovelSyncDiagnostic({ ...details, issue: 'snapshot_changed' });
+    }
+    // Keep raw chapter bodies out of diagnostics, logs and JSON exports.
+    if (onReview && !report.issue && details.base.status === 'verified' &&
+        conflicts?.size && [...conflicts.values()].every(reason => reason === 'edit')) {
+      const remote = new Map(details.cloud.chapters.map(c => [c.id, c]));
+      const rows = details.local.chapters.filter(c => conflicts.has(c.id)).map(c => ({
+        id: c.id, local: c, cloud: remote.get(c.id), base: details.base.chapters.get(c.id),
+      }));
+      if (rows.length === conflicts.size && rows.every(r => r.cloud && r.base))
+        onReview({ userId, novelId, basePath: lastPath, cloudPath: details.cloudRow.content_path, rows });
     }
     return comparison;
   } catch (error) {
@@ -1441,7 +1462,7 @@ async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, 
 }
 
 async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
-  newNovel = null, allowUpload = true, preferLocalOnTie = true,
+  newNovel = null, allowUpload = true, preferLocalOnTie = true, resolution = null,
 } = {}) {
   const currentLedger = ledger || await getLatestSyncLedger(userId);
   const lastPath = (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath;
@@ -1463,7 +1484,9 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
     refreshSyncLock();
     const getBase = async () => (base ??= await verifiedChapterBase(client, userId, novelId, lastPath, cloudRow, cloud));
     const { merged, addedFromCloud, addedFromLocal, conflicts, deletions, retained, localRetained, cloudById } =
-      await analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie);
+      await analyzeNovelMerge(local, cloud, novelId, dirty, getBase, preferLocalOnTie,
+        resolution && { plan: resolution, userId, lastPath, cloudPath: cloudRow?.content_path });
+    if (resolution && conflicts.size) throw new Error('Có xung đột khác. Hãy kiểm tra lại.');
     if (conflicts.size) {
       await getBase();
       if (!sameContentVersion(cloudRow, await fetchNovelContentRow(client, userId, novelId))) continue;
@@ -1477,7 +1500,7 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       }
       const includes = kind => [...conflicts.values()].includes(kind);
       const detail = includes('delete') ? 'Xung đột giữa sửa và xóa chương.' :
-        includes('edit') ? 'Hai thiết bị đã sửa cùng một chương. Bản sửa trên máy vẫn còn nguyên.' :
+        includes('edit') ? 'Hai bản có thay đổi chưa thể tự gộp. Mở chi tiết để đối chiếu từng chương.' :
           includes('unknown') ? 'Không xác minh được bản gốc cho chương có nội dung khác nhau. Bản trên máy vẫn còn nguyên.' :
             'Chương trùng nội dung có định danh khác nhau. Không thể gộp an toàn.';
       const error = new Error(detail + (additions.length ?
@@ -1489,6 +1512,13 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
         addedFromCloud: additions.length, source: 'sync_attempt',
       });
       throw error;
+    }
+    if (resolution) {
+      const session = await client.auth.getUser();
+      if (session.data?.user?.id !== userId ||
+          (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath !== lastPath ||
+          JSON.stringify(await getNovelContentSnapshot(novelId)) !== JSON.stringify(local))
+        throw new Error('Phiên hoặc dữ liệu đã đổi. Hãy kiểm tra lại.');
     }
     const changed = !cloudRow || deletions.size !== cloud.deletions.size || merged.length !== cloud.chapters.length ||
       merged.some(chapter => !cloudById.has(chapter.id) || !sameChapter(chapter, cloudById.get(chapter.id)));
@@ -1604,6 +1634,7 @@ export async function resyncNovel(novelId, options = {}) {
     const cloudRow = await fetchNovelContentRow(client, userId, novelId);
     const ledger = await getLatestSyncLedger(userId);
 
+    if (options.resolution && !cloudRow) throw new Error('Không còn bản Cloud để đối chiếu.');
     // 2. Nếu Cloud chưa có truyện này -> Đẩy từ local lên
     if (!cloudRow) {
       const localItem = getLibrary({ includeHidden: true }).find(item => item.id === novelId);
@@ -1625,7 +1656,8 @@ export async function resyncNovel(novelId, options = {}) {
 
     // 3. Nếu Cloud đã có -> Hợp nhất nội dung qua mergeNovelWithCloud
     refreshSyncLock();
-    const mergeRes = await mergeNovelWithCloud(client, userId, novelId, cloudRow, ledger);
+    const mergeRes = await mergeNovelWithCloud(client, userId, novelId, cloudRow, ledger,
+      { resolution: options.resolution });
 
     if (mergeRes.uploaded) notifyOtherDevices(['content', 'library']);
 
