@@ -273,6 +273,20 @@ class MockSupabaseClient {
   }
 
   async rpc(funcName, params) {
+    if (funcName === 'sync_cultivation_occ') {
+      this.cultivationUpsertCount++;
+      if (this.simulatedErrors.cultivationUpsert) return { data: null, error: new Error('Simulated cultivation upsert error') };
+      const row = this.tables.cultivation.get(this.userId);
+      if ((row?.rev ?? 0) !== params.p_expected_rev) {
+        return { data: { status: 'CONFLICT', current_cloud: row }, error: null };
+      }
+      const rev = params.p_expected_rev + 1;
+      this.tables.cultivation.set(this.userId, {
+        user_id: this.userId, rev, state: structuredClone(params.p_state),
+        updated_at: params.p_updated_at, device_id: params.p_device_id,
+      });
+      return { data: { status: 'SUCCESS', rev }, error: null };
+    }
     if (funcName !== 'publish_novel_content') throw new Error(`Mock does not implement ${funcName}`);
     const novels = this.tables.novels;
     const key = id => `${this.userId}:${id}`;
@@ -342,9 +356,9 @@ class MockSupabaseClient {
           }
           if (builder.pendingInsert) {
             const row = builder.pendingInsert;
-            const key = `${row.user_id}:${row.id}`;
+            const key = `${row.user_id}:${tableName === 'progress' ? row.novel_id : row.id}`;
             if (table.has(key)) return resolve({ data: null, error: { code: '23505' } });
-            if (self.simulatedErrors.novelsUpsert || self.simulatedErrors.errorOnNovelId === row.id) {
+            if (tableName === 'novels' && (self.simulatedErrors.novelsUpsert || self.simulatedErrors.errorOnNovelId === row.id)) {
               return resolve({ data: null, error: new Error('Simulated novels insert error') });
             }
             table.set(key, { ...row });
@@ -458,6 +472,7 @@ import {
 import {
   getSyncLedger,
   saveSyncLedger,
+  clearCultivationConflictState,
   getDirtyNovels,
   markNovelDirty,
   clearNovelDirty,
@@ -595,7 +610,11 @@ const res3 = await performSync(supabaseMock, {
 });
 
 assert(conflictTriggered, 'Phải kích hoạt callback xung đột khi cả 2 bên cùng sửa');
-assert.strictEqual(res3.conflicts, 1, 'Số xung đột phải là 1');
+assert.strictEqual(res3.conflictsDetected, 1, 'Phải phát hiện một truyện xung đột');
+assert.strictEqual(res3.conflicts, 0, 'Bỏ qua không được tính là đã giải quyết');
+assert.strictEqual(res3.conflictsUnresolved, 1);
+assert.strictEqual(res3.success, false);
+assert.ok(res3.novelInspections.some(item => item.novelId === 'nov_1' && res3.errors[item.errorIndex]?.includes('bỏ qua')));
 
 // Kiểm tra nội dung local vẫn giữ bản local edit
 const chapAfterSkip = (await getChapters('nov_1'))[0];
@@ -684,7 +703,7 @@ const realRes1 = await syncCultivation(supabaseMock, 'user_123');
 assert(realRes1.pushedToCloud, 'Hồ sơ Thật phải được đẩy lên cloud');
 
 const cloudCult = supabaseMock.tables.cultivation.get('user_123');
-assert.strictEqual(cloudCult.rev, 3);
+assert.strictEqual(cloudCult.rev, 1, 'First cloud revision is independent of local sequence');
 assert.strictEqual(cloudCult.state.totalExp, 50000);
 
 // C. CẢ HAI CÙNG ĐỔI -> Xung đột, người dùng chọn cloud
@@ -809,7 +828,8 @@ assert.strictEqual(run1.cultivationPushedToCloud, true);
 
 // Kiểm tra ledger sau lần 1: cultivation.lastSyncedRev phải bằng _rev (5)
 const ledgerAfterRun1 = getSyncLedger();
-assert.strictEqual(ledgerAfterRun1.cultivation?.lastSyncedRev, 5, 'ledger.cultivation.lastSyncedRev phải bằng _rev (5)');
+assert.strictEqual(ledgerAfterRun1.cultivation?.lastSyncedRev, 1);
+assert.strictEqual(ledgerAfterRun1.cultivation?.lastSyncedLocalSeq, 5);
 assert(ledgerAfterRun1.lastSyncedAt > 0, 'lastSyncedAt phải được ghi nhận khi thành công');
 
 // Lần 2: Chạy lại ngay lập tức (không đổi gì)
@@ -826,7 +846,7 @@ assert.strictEqual(run2.conflicts, 0, 'Lần 2 không có xung đột');
 assert.strictEqual(run2.cultivationPushedToCloud, false, 'Lần 2 không được đẩy lại tu vi');
 assert.strictEqual(run2.cultivationUpdatedFromCloud, false, 'Lần 2 không được kéo lại tu vi');
 assert.strictEqual(run2.errors.length, 0, 'Lần 2 không có lỗi');
-assert.strictEqual(getSyncLedger().cultivation?.lastSyncedRev, 5, 'lastSyncedRev vẫn được giữ nguyên là 5');
+assert.strictEqual(getSyncLedger().cultivation?.lastSyncedRev, 1);
 console.log('✓ Test 9 Passed: Hai lần sync liên tiếp không đổi gì thì lần 2 không đẩy lại và không hỏi xung đột!');
 
 
@@ -888,7 +908,7 @@ const resErr3 = await performSync(supabaseMock);
 assert.strictEqual(resErr3.success, false);
 assert(resErr3.errors.some(e => e.includes('Simulated cultivation upsert error')), 'Phải bắt lỗi cultivation upsert');
 const ledgerAfterCultErr = getSyncLedger();
-assert.notStrictEqual(ledgerAfterCultErr.cultivation?.lastSyncedRev, 10, 'lastSyncedRev KHÔNG được cập nhật lên 10 khi upsert lỗi');
+assert.strictEqual(ledgerAfterCultErr.cultivation?.lastSyncedRev, 1);
 
 console.log('✓ Test 10 Passed: Kiểm tra chặt chẽ {error} Supabase, nothing-marked-synced, giữ nguyên dirty & tombstone!');
 
@@ -924,9 +944,10 @@ assert(!getTombstones()['nov_tomb'], 'Tombstone nov_tomb cục bộ phải đư�
 
 // Kiểm tra tu vi đã lên cloud với _rev = 10
 const cloudCultRecovered = supabaseMock.tables.cultivation.get('user_123');
-assert.strictEqual(cloudCultRecovered.rev, 10, 'Cloud cultivation rev phải đạt 10');
+assert.strictEqual(cloudCultRecovered.rev, 2);
 assert.strictEqual(cloudCultRecovered.state.totalExp, 500000, 'Cloud cultivation totalExp phải đạt 500.000');
-assert.strictEqual(getSyncLedger().cultivation?.lastSyncedRev, 10, 'lastSyncedRev trong ledger phải bằng 10');
+assert.strictEqual(getSyncLedger().cultivation?.lastSyncedRev, 2);
+assert.strictEqual(getSyncLedger().cultivation?.lastSyncedLocalSeq, 10);
 assert(getSyncLedger().lastSyncedAt > 0, 'lastSyncedAt phải được ghi nhận');
 
 console.log('✓ Test 11 Passed: Khôi phục sau lỗi hoàn hảo, toàn bộ dữ liệu tồn đọng được đồng bộ trọn vẹn lên cloud!');
@@ -994,6 +1015,7 @@ supabaseMock.tables.novels.set('user_123:cloud_tddt', {
   user_id: 'user_123',
   id: 'cloud_tddt',
   title: 'Thần Đạo Đan Tôn',
+  chapter_count: 1,
   content_path: 'user_123/cloud_tddt.json.gz',
   deleted_at: null,
   updated_at: Date.now(),
@@ -1156,7 +1178,7 @@ supabaseMock.tables.cultivation.set('user_123', {
 const ledger18 = getSyncLedger();
 ledger18.cultivation = { lastSyncedRev: 30, lastCloudUpdatedAt: Date.now() - 10000 };
 ledger18.lastSyncedAt = Date.now() - 10000;
-saveSyncLedger(ledger18);
+await saveSyncLedger(ledger18);
 
 // Đặt local tu vi _rev = 45, exp 800.000
 const localState18 = { realm: 'nguyen_anh', totalExp: 800000, _rev: 45 };
@@ -1179,6 +1201,7 @@ console.log('✓ Test 18 Passed: Xung đột tu vi không bị ghi đè, cờ �
 console.log('\n--- Test 19 (e): Fast-forward tu vi có sao lưu ---');
 releaseSyncLock();
 resetBackoff();
+clearCultivationConflictState();
 
 // Dọn các bản sao lưu cũ trong mock storage
 for (let i = 0; i < global.localStorage.length; i++) {
@@ -1192,9 +1215,9 @@ for (let i = 0; i < global.localStorage.length; i++) {
 const localState19 = { realm: 'hoa_than', totalExp: 850000, _rev: 50 };
 global.localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(localState19));
 const ledger19 = getSyncLedger();
-ledger19.cultivation = { lastSyncedRev: 50, lastCloudUpdatedAt: Date.now() - 5000 };
+ledger19.cultivation = { conflictPending: false, lastSyncedLocalSeq: 50, lastSyncedRev: 50, lastCloudUpdatedAt: Date.now() - 5000 };
 ledger19.lastSyncedAt = Date.now() - 5000;
-saveSyncLedger(ledger19);
+await saveSyncLedger(ledger19);
 
 // Đặt cloud rev 60, exp 1.000.000
 supabaseMock.tables.cultivation.set('user_123', {
@@ -1294,7 +1317,8 @@ console.log('✓ Test 22 Passed: pullNovelProgressNow ghi nhận cả tcl_progre
 console.log('\n--- Test 23 (i): Lần đầu đồng bộ cả 2 bên có dữ liệu -> không tự chạy, bật cờ 🔔 ---');
 releaseSyncLock();
 resetBackoff();
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 0 });
+global.localStorage.removeItem('tcl_sync_ledger');
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 0 });
 
 const resFirst = await runAutoSync(supabaseMock);
 assert.strictEqual(resFirst.attention, true);
@@ -1313,7 +1337,7 @@ resetBackoff();
 setHostOverrideForTesting('test-user.github.io');
 setAutoSyncEnabled(true);
 setActiveProfile('real');
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
 // Setup Máy A có truyện nov_hide_test
 const novHideA = {
@@ -1384,7 +1408,7 @@ addToLibrary({
   isHidden: false,
   updatedAt: 1000,
 });
-saveSyncLedger({
+await saveSyncLedger({
   novels: {
     nov_hide_test: {
       lastPulledContentAt: 1000,
@@ -1422,7 +1446,7 @@ mockDB.chapters.clear();
 setHostOverrideForTesting('test-user.github.io');
 setAutoSyncEnabled(true);
 setActiveProfile('real');
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
 const novNewHidden = {
   id: 'nov_secret_99',
@@ -1471,7 +1495,7 @@ mockDB.chapters.clear();
 setHostOverrideForTesting('test-user.github.io');
 setAutoSyncEnabled(true);
 setActiveProfile('real');
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
 // Máy B ban đầu trống, Cloud đã có nov_secret_99 từ Test 25
 await runAutoSync(supabaseMock, { force: true });
@@ -1513,7 +1537,7 @@ supabaseMock.tables.cultivation.clear();
 setHostOverrideForTesting('test-user.github.io');
 setAutoSyncEnabled(true);
 setActiveProfile('real');
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
 const novErrTest = {
   id: 'nov_upsert_fail',
@@ -1594,9 +1618,9 @@ setActiveProfile('real');
 const cultStateA = { realm: 'Luyện Khí Tầng 3', totalExp: 350, _rev: 10 };
 localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cultStateA));
 localStorage.setItem(getCultivationKey('pending_seconds', 'real'), '60');
-saveSyncLedger({
+await saveSyncLedger({
   novels: {},
-  cultivation: { lastSyncedRev: 10, lastSyncedPending: 60, lastPendingPushAt: 0, lastCloudUpdatedAt: 1000 },
+  cultivation: { lastSyncedRev: 10, lastSyncedLocalSeq: 10, lastSyncedPending: 60, lastPendingPushAt: 0, lastCloudUpdatedAt: 1000 },
   lastSyncedAt: 1000,
 });
 
@@ -1617,7 +1641,7 @@ await runAutoSync(supabaseMock, { force: true });
 // Kiểm tra Cloud nhận được pendingSeconds = 180
 const cloudCultRow = supabaseMock.tables.cultivation.get('user_123');
 assert(cloudCultRow, 'Dòng tu vi trên cloud phải tồn tại');
-assert.strictEqual(cloudCultRow.rev, 10, 'Rev không đổi');
+assert.strictEqual(cloudCultRow.rev, 11, 'Ghi pendingSeconds tăng revision OCC trên Cloud');
 assert.strictEqual(cloudCultRow.state.__meta.pendingSeconds, 180, 'Cloud phải nhận pendingSeconds = 180');
 
 // Kiểm tra ledger máy A
@@ -1633,9 +1657,9 @@ setActiveProfile('real');
 
 localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cultStateA));
 localStorage.setItem(getCultivationKey('pending_seconds', 'real'), '60');
-saveSyncLedger({
+await saveSyncLedger({
   novels: {},
-  cultivation: { lastSyncedRev: 10, lastSyncedPending: 60, lastPendingPushAt: 0, lastCloudUpdatedAt: 1000 },
+  cultivation: { lastSyncedRev: 10, lastSyncedLocalSeq: 10, lastSyncedPending: 60, lastPendingPushAt: 0, lastCloudUpdatedAt: 1000 },
   lastSyncedAt: 1000,
 });
 
@@ -1702,7 +1726,7 @@ supabaseMock.tables.novels.set('user_123:nov_meta_test', {
 });
 supabaseMock.storageBuckets.novels.set('user_123/nov_meta_test.json.gz', Buffer.from('mock zipped chapters'));
 
-saveSyncLedger({
+await saveSyncLedger({
   novels: {
     nov_meta_test: {
       lastPulledContentAt: 1000,
@@ -1785,9 +1809,9 @@ const cultState31 = { realm: 'Kim Đan Sơ Kỳ', totalExp: 2000, _rev: 8 };
 localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(cultState31));
 localStorage.setItem(getCultivationKey('pending_seconds', 'real'), '0');
 
-saveSyncLedger({
+await saveSyncLedger({
   novels: {},
-  cultivation: { lastSyncedRev: 4, lastSyncedPending: 0, lastCloudUpdatedAt: 500 },
+  cultivation: { lastSyncedRev: 4, lastSyncedLocalSeq: 4, lastSyncedPending: 0, lastCloudUpdatedAt: 500 },
   lastSyncedAt: 1000,
 });
 
@@ -1807,14 +1831,15 @@ const res31_1 = await runAutoSync(supabaseMock, { force: true });
 assert.strictEqual(res31_1.success, false, 'Lần 1 phải báo lỗi do có truyện lỗi');
 assert(res31_1.errors.length > 0, 'Phải có lỗi trong danh sách errors');
 
-// Kiểm tra: Tu vi trên Cloud đã được cập nhật lên rev 8
+// Kiểm tra: Tu vi trên Cloud đã được cập nhật lên rev 5
 const cloudCult31 = supabaseMock.tables.cultivation.get('user_123');
 assert(cloudCult31, 'Tu vi phải được lưu trên cloud');
-assert.strictEqual(cloudCult31.rev, 8, 'Rev tu vi trên cloud phải là 8');
+assert.strictEqual(cloudCult31.rev, 5, 'Rev tu vi trên cloud phải là 5');
 
-// Kiểm tra: Ledger đã lưu lastSyncedRev = 8 mặc dù lần chạy có lỗi
+// Kiểm tra: Ledger đã lưu lastSyncedRev = 5 mặc dù lần chạy có lỗi
 const ledgerAfter31_1 = getSyncLedger();
-assert.strictEqual(ledgerAfter31_1.cultivation.lastSyncedRev, 8, 'Ledger phải ghi nhớ lastSyncedRev = 8');
+assert.strictEqual(ledgerAfter31_1.cultivation.lastSyncedRev, 5, 'Ledger phải ghi nhớ lastSyncedRev = 5');
+assert.strictEqual(ledgerAfter31_1.cultivation.lastSyncedLocalSeq, 8);
 assert.strictEqual(ledgerAfter31_1.lastSyncedAt, 1000, 'lastSyncedAt KHÔNG được cập nhật khi có lỗi');
 
 // Lần chạy 2: Hết lỗi truyện
@@ -1855,7 +1880,7 @@ await saveChaptersBulk([{ id: 'ch_32_b1', novelId: 'nov_32_B', chapterNumber: 1,
 addToLibrary({ id: 'nov_32_B', title: 'Truyện 32 B', chapterCount: 1, updatedAt: 1000 });
 markNovelDirty('nov_32_B');
 
-saveSyncLedger({
+await saveSyncLedger({
   novels: {},
   cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 },
   lastSyncedAt: 1000,
@@ -1955,7 +1980,7 @@ try {
   supabaseMock.storageBuckets.novels.clear();
   setAutoSyncEnabled(true);
   setActiveProfile('real');
-  saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+  await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
   const novel34 = {
     id: 'nov_34',
@@ -2019,7 +2044,7 @@ try {
   mockDB.novels.clear();
   setAutoSyncEnabled(true);
   setActiveProfile('real');
-  saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+  await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
   await saveNovel({ ...novel34 });
   addToLibrary({
     id: 'nov_34',
@@ -2149,7 +2174,7 @@ global.localStorage.clear();
 mockDB.novels.clear();
 mockDB.chapters.clear();
 supabaseMock.tables.novels.clear();
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
 // Setup trên cloud 2 truyện:
 // nov_37_1: updated_at 1000 (khớp với máy A, không đổi)
@@ -2215,7 +2240,7 @@ console.log('✓ Test 37 Passed: quickSyncCloudMetadata không select cover/desc
 console.log('\n--- Test 38 (b): Máy B đổi cover/description ở cloud -> Máy A nhận được ---');
 global.localStorage.clear();
 mockDB.novels.clear();
-saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
+await saveSyncLedger({ novels: {}, cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 }, lastSyncedAt: 1000 });
 
 // Setup Máy A có nov_38 với cover và description cũ
 const nov38Old = {
@@ -2266,7 +2291,7 @@ console.log('✓ Test 38 Passed: Máy B đổi cover/description ở cloud -> M�
 console.log('\n--- Test 39 (c): quickPushLibraryMetadata không ghi đè khi cloud updated_at lớn hơn ---');
 global.localStorage.clear();
 mockDB.novels.clear();
-saveSyncLedger({
+await saveSyncLedger({
   novels: { nov_39: { lastSyncedMetaAt: 3000 } },
   cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 },
   lastSyncedAt: 1000,
@@ -2303,7 +2328,7 @@ console.log('✓ Test 39 Passed: quickPushLibraryMetadata không ghi đè khi cl
 console.log('\n--- Test 40 (d): quickPushLibraryMetadata không gửi cover rỗng ---');
 global.localStorage.clear();
 mockDB.novels.clear();
-saveSyncLedger({
+await saveSyncLedger({
   novels: { nov_40: { lastSyncedMetaAt: 1000 } },
   cultivation: { lastSyncedRev: 0, lastCloudUpdatedAt: 0 },
   lastSyncedAt: 1000,
@@ -2374,6 +2399,7 @@ console.log('✓ Test 41 Passed: saveCultivationState chỉ phát cultivation_up
 console.log('\n--- Test 42 (b): Fast-forward từ thiết bị khác phát cả hai sự kiện, cultivation_cloud_applied có detail.rev đúng ---');
 releaseSyncLock();
 resetBackoff();
+global.localStorage.removeItem('tcl_library');
 supabaseMock.tables.novels.clear();
 mockDB.novels.clear();
 
@@ -2390,9 +2416,9 @@ try {
   // Local đang ở rev 70
   const local42 = { realm: 'ngung_khi', totalExp: 500, _rev: 70 };
   global.localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(local42));
-  saveSyncLedger({
+  await saveSyncLedger({
     novels: {},
-    cultivation: { lastSyncedRev: 70, lastCloudUpdatedAt: Date.now() - 10000 },
+    cultivation: { lastSyncedRev: 70, lastSyncedLocalSeq: 70, lastCloudUpdatedAt: Date.now() - 10000 },
     lastSyncedAt: Date.now() - 10000,
   });
 
@@ -2435,9 +2461,9 @@ try {
   // Cloud có rev 90 nhưng device_id chính là currentDevId
   const local43 = { realm: 'truc_co', totalExp: 2000, _rev: 85 };
   global.localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(local43));
-  saveSyncLedger({
+  await saveSyncLedger({
     novels: {},
-    cultivation: { lastSyncedRev: 85, lastCloudUpdatedAt: Date.now() - 10000 },
+    cultivation: { lastSyncedRev: 85, lastSyncedLocalSeq: 85, lastCloudUpdatedAt: Date.now() - 10000 },
     lastSyncedAt: Date.now() - 10000,
   });
 
@@ -2473,9 +2499,9 @@ mockDB.novels.clear();
 // Local trước khi FF đang ở rev 10
 const local44 = { realm: 'ngung_khi', totalExp: 100, _rev: 10 };
 global.localStorage.setItem(getCultivationKey('state', 'real'), JSON.stringify(local44));
-saveSyncLedger({
+await saveSyncLedger({
   novels: {},
-  cultivation: { lastSyncedRev: 10, lastCloudUpdatedAt: Date.now() - 10000 },
+  cultivation: { lastSyncedRev: 10, lastSyncedLocalSeq: 10, lastCloudUpdatedAt: Date.now() - 10000 },
   lastSyncedAt: Date.now() - 10000,
 });
 
