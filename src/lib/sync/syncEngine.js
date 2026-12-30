@@ -1423,7 +1423,7 @@ export async function inspectNovelSync(client, userId, novelId, title, { history
   }
 }
 
-async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, chapters, deletions) {
+async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, chapters, deletions, beforePublish) {
   const payload = deletions.size ? { format: 1, chapters, deletions: [...deletions] } : chapters;
   const { blob, ext, contentType } = await compressChapters(JSON.stringify(payload));
   if (blob.size > MAX_FILE_SIZE) throw new Error('Dung lượng nội dung truyện vượt quá 45MB.');
@@ -1439,6 +1439,8 @@ async function publishNovelContent(client, userId, novelId, cloudRow, newNovel, 
   await downloadVerifiedNovelContent(client, userId, { id: novelId, ...version });
   refreshSyncLock();
 
+  // Uploading a verified object can take seconds. Recheck before moving the live pointer.
+  await beforePublish();
   const { data, error } = await client.rpc('publish_novel_content', {
     p_novel_id: novelId,
     p_expected_path: cloudRow?.content_path ?? null,
@@ -1513,19 +1515,25 @@ async function syncNovelContent(client, userId, novelId, initialRow, ledger, {
       });
       throw error;
     }
-    if (resolution) {
-      const session = await client.auth.getUser();
-      if (session.data?.user?.id !== userId ||
-          (await getLatestSyncLedger(userId)).novels?.[novelId]?.lastSyncedContentPath !== lastPath ||
-          JSON.stringify(await getNovelContentSnapshot(novelId)) !== JSON.stringify(local))
-        throw new Error('Phiên hoặc dữ liệu đã đổi. Hãy kiểm tra lại.');
-    }
+    const checkBeforePublish = async () => {
+      if (resolution && (await client.auth.getUser()).data?.user?.id !== userId)
+        throw new Error('Tài khoản đã đổi. Hãy mở lại chi tiết đồng bộ.');
+      const [latestLedger, latestLocal] = await Promise.all([
+        getLatestSyncLedger(userId), getNovelContentSnapshot(novelId),
+      ]);
+      const latestDirty = getDirtyNovels()[novelId];
+      if (latestLedger.novels?.[novelId]?.lastSyncedContentPath !== lastPath ||
+          latestDirty?.t !== dirty?.t || latestDirty?.reason !== dirty?.reason ||
+          JSON.stringify(latestLocal) !== JSON.stringify(local))
+        throw new Error('Nội dung hoặc phiên bản đồng bộ đã đổi. Bản mới chưa được công bố. Hãy thử lại.');
+    };
+    if (resolution) await checkBeforePublish();
     const changed = !cloudRow || deletions.size !== cloud.deletions.size || merged.length !== cloud.chapters.length ||
       merged.some(chapter => !cloudById.has(chapter.id) || !sameChapter(chapter, cloudById.get(chapter.id)));
     let published;
     if (changed) {
       if (!allowUpload) throw new Error('Còn thay đổi nội dung local chưa được công bố.');
-      published = await publishNovelContent(client, userId, novelId, cloudRow, newNovel, merged, deletions);
+      published = await publishNovelContent(client, userId, novelId, cloudRow, newNovel, merged, deletions, checkBeforePublish);
       if (!published) continue;
     } else if (!sameContentVersion(cloudRow, await fetchNovelContentRow(client, userId, novelId))) {
       continue;
